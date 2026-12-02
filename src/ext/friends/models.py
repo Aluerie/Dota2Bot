@@ -56,6 +56,8 @@ class Friend:
         The Steam user, refreshed on every ``on_user_update`` event.
     rich_presence
         The last parsed Dota 2 Rich Presence of the friend.
+    playing_dota
+        Whether the friend was playing Dota 2 the last time their updates were handled.
     live_match
         What the friend is doing right now, if anything is worth tracking.
     """
@@ -65,6 +67,7 @@ class Friend:
 
         # these get updated with `on_user_update` steamio event
         self.rich_presence: RichPresence = RichPresence.from_steam(user.rich_presence)
+        self.playing_dota: bool = self.is_playing_dota()
         self.live_match: LiveMatch | None = None
 
     @override

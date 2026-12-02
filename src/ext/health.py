@@ -38,10 +38,8 @@ class HealthCog(commands.Cog[Dota2Bot]):
     @loop(minutes=5, wait_for_ready=True)
     async def healthcheck(self) -> None:
         """Ping the healthchecks.io check, unless Steam, the Game Coordinator or the database is down."""
-        # `is_ready()` stays True while steam.py reconnects, so require a live Steam connection;
-        # the Game Coordinator flag is cleared on its own disconnects.
-        ws = self.bot.ws
-        if ws is None or ws.socket.closed or not self.bot.is_gc_ready():
+        # both are False while steam.py reconnects
+        if not (self.bot.is_ready() and self.bot.is_gc_ready()):
             log.warning("Healthcheck: skipping the ping, Steam or the Game Coordinator isn't connected")
             return
         try:

@@ -7,7 +7,7 @@ from __future__ import annotations
 import asyncio
 import datetime as dt
 from types import SimpleNamespace
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 
 from steam.ext import dota2
 
@@ -46,7 +46,14 @@ class FakePool:
 def make_cog(pool: FakePool) -> FriendsCog:
     """Make the cog without starting its loops."""
     cog = object.__new__(FriendsCog)
-    cog.bot = SimpleNamespace(pool=pool, friends_index={}, pending_invites={})  # ty: ignore[invalid-assignment]
+    cog.bot = SimpleNamespace(  # ty: ignore[invalid-assignment]
+        pool=pool,
+        friends_index={},
+        pending_invites={},
+        friend_index_ready=asyncio.Event(),
+        is_gc_ready=lambda: True,
+    )
+    cog.bot.friend_index_ready.set()
     cog.play_matches = {}
     cog.spectate_matches = {}
     cog._reported_statuses = set()
@@ -63,6 +70,7 @@ def make_friend(friend_id: int = 1, *, playing: bool = True) -> Friend:
         app=SimpleNamespace(id=570) if playing else None,
     )
     friend.rich_presence = RichPresence.from_steam({"status": "#DOTA_RP_PLAYING_AS", "WatchableGameID": GAME_ID})
+    friend.playing_dota = playing
     friend.live_match = None
     return friend
 
@@ -179,7 +187,7 @@ class TestFriendRemove:
         match.friends.add(friend)
         cog.bot.friends_index[1] = friend
 
-        asyncio.run(cog.on_friend_remove(friend.steam))
+        asyncio.run(cog.on_friend_remove(cast("Any", friend.steam)))
 
         assert cog.bot.friends_index == {}
         assert friend.live_match is None
@@ -187,7 +195,7 @@ class TestFriendRemove:
 
     def test_unknown_friend(self) -> None:
         cog = make_cog(FakePool())
-        asyncio.run(cog.on_friend_remove(make_friend().steam))
+        asyncio.run(cog.on_friend_remove(cast("Any", make_friend().steam)))
 
 
 class TestLoopsSurviveDatabaseErrors:
@@ -218,3 +226,71 @@ class TestLoopsSurviveDatabaseErrors:
         asyncio.run(cog.remove_way_too_old_matches.coro(cog))
         assert "Failed to remove old matches from the database" in caplog.text
         assert cog.bot.pending_invites == {}
+
+
+class TestUserUpdates:
+    """Rich presence and the game of a friend changing, the way Steam reports it."""
+
+    def prepare(self, monkeypatch: pytest.MonkeyPatch) -> tuple[FriendsCog, Friend, PlayingMatch]:
+        monkeypatch.setattr("ext.friends.cog.QUIT_GRACE_PERIOD", 0.05)
+        cog = make_cog(FakePool())
+        match = make_pending_match(cog)
+        match.state = MatchState.Live
+        friend = make_friend()
+        friend.live_match = match
+        match.friends.add(friend)
+        cog.bot.friends_index[friend.steam.id] = friend
+        return cog, friend, match
+
+    @staticmethod
+    def user(*, playing: bool) -> Any:
+        return SimpleNamespace(
+            id=1,
+            name="friend",
+            app=SimpleNamespace(id=570) if playing else None,
+            rich_presence={"status": "#DOTA_RP_PLAYING_AS", "WatchableGameID": GAME_ID} if playing else None,
+        )
+
+    def test_quitting_dota_concludes_the_match(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        cog, friend, match = self.prepare(monkeypatch)
+
+        asyncio.run(cog.on_user_update(friend.steam, self.user(playing=False)))
+
+        assert friend.live_match is None
+        assert match.state == MatchState.Pending
+
+    def test_looking_offline_for_a_moment_keeps_the_match(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        cog, friend, match = self.prepare(monkeypatch)
+
+        async def reconnect() -> None:
+            offline = asyncio.create_task(cog.on_user_update(friend.steam, self.user(playing=False)))
+            await asyncio.sleep(0.01)
+            await cog.on_user_update(friend.steam, self.user(playing=True))
+            await offline
+
+        asyncio.run(reconnect())
+
+        assert friend.live_match is match
+        assert match.state == MatchState.Live
+
+    def test_game_coming_after_its_rich_presence(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        cog, friend, match = self.prepare(monkeypatch)
+        friend.live_match = None
+        friend.playing_dota = False
+        match.friends.clear()
+
+        asyncio.run(cog.on_user_update(friend.steam, self.user(playing=True)))
+
+        assert friend.live_match is match
+
+
+def test_outcomes_are_not_looked_up_without_the_game_coordinator() -> None:
+    pool = FakePool()
+    cog = make_cog(pool)
+    cog.bot.is_gc_ready = lambda: False  # ty: ignore[invalid-assignment]
+    fetched: list[Any] = []
+    pool.fetch = lambda *args: fetched.append(args)  # ty: ignore[invalid-assignment]
+
+    asyncio.run(cog.process_pending_matches.coro(cog))
+
+    assert not fetched

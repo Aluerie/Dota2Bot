@@ -12,6 +12,7 @@ import steam
 from fastapi import APIRouter, Depends, HTTPException, Path, Query, Request, Security, status
 from fastapi.security import APIKeyHeader
 from steam.ext import dota2
+from steam.gateway import ConnectionClosed
 
 from config import env
 from core import PendingInvite
@@ -69,10 +70,10 @@ def require_gc_ready(bot: Dota2Bot) -> None:
 
 @contextlib.contextmanager
 def gc_timeout() -> Generator[None]:
-    """Turn Dota 2 Game Coordinator not responding into an HTTP error."""
+    """Turn Dota 2 Game Coordinator not responding, or Steam disconnecting meanwhile, into an HTTP error."""
     try:
         yield
-    except TimeoutError:
+    except TimeoutError, ConnectionClosed:
         raise HTTPException(
             status_code=status.HTTP_504_GATEWAY_TIMEOUT,
             detail="Dota 2 Game Coordinator didn't respond in time, please try again",
@@ -98,7 +99,7 @@ async def fetch_user_by_friend_id(bot: Dota2Bot, friend_id: int) -> User:
         ) from None
     try:
         return await bot.fetch_user(id64)
-    except TimeoutError:
+    except TimeoutError, ConnectionClosed:
         raise steam_timeout() from None
 
 
@@ -115,7 +116,7 @@ async def convert_argument_to_user(bot: Dota2Bot, argument: str) -> User:
                     detail="Steam User Not Found",
                 ) from None
         return await bot.fetch_user(id64)
-    except TimeoutError:
+    except TimeoutError, ConnectionClosed:
         raise steam_timeout() from None
 
 

@@ -46,6 +46,9 @@ log = prefixed_logger("👥")
 
 GC_READY_TIMEOUT = 11 * 60  # seconds the Game Coordinator gets to get ready before the bot is restarted
 FRIEND_LIST_RETRY_DELAY = 30  # seconds before another attempt to get the bot's friend list
+# Seconds before a friend who isn't playing Dota anymore leaves their match: whenever the bot reconnects,
+# Steam says that everyone is offline and corrects itself right after.
+QUIT_GRACE_PERIOD = 5
 MAX_FAILED_LOOKUPS = 17  # pending matches that failed this many outcome lookups are ignored
 # Seconds between outcome lookups of a pending match: doubles after every failed lookup, up to the max.
 # With 17 lookups that's about an hour, long enough for a match a friend has left early to end.
@@ -155,7 +158,7 @@ class FriendsCog(commands.Cog[Dota2Bot]):
             except Exception:
                 log.exception("Failed to analyze rich presence of {!r}", friend)
 
-    @commands.Cog.listener()  # ty: ignore[invalid-argument-type]
+    @commands.Cog.listener()
     async def on_user_update(self, _: dota2.User, after: dota2.User) -> None:
         """Handle a Steam user getting updated, due to one or more of their attributes changing.
 
@@ -174,11 +177,18 @@ class FriendsCog(commands.Cog[Dota2Bot]):
 
         friend.steam = after
         rich_presence = RichPresence.from_steam(after.rich_presence)
-        if friend.rich_presence == rich_presence:
+        playing_dota = friend.is_playing_dota()
+        # the game and its rich presence can come in separate updates
+        if friend.rich_presence == rich_presence and friend.playing_dota == playing_dota:
             return
 
         friend.rich_presence = rich_presence
+        friend.playing_dota = playing_dota
         log.debug("Recognized rich presence update for {!r}: {!r}", friend, rich_presence)
+        if not playing_dota:
+            await asyncio.sleep(QUIT_GRACE_PERIOD)
+            if friend.is_playing_dota():
+                return  # the update that brought them back has been handled on its own
         if self.bot.friend_index_ready.is_set():
             await self.analyze_rich_presence(friend)
         # otherwise ``fill_friends`` is going to analyze everyone once it's done
@@ -319,6 +329,9 @@ class FriendsCog(commands.Cog[Dota2Bot]):
         * Another option is to use opendota api (stratz is too slow -
           they don't allow access to data until full parse is done)
         """
+        if not self.bot.is_gc_ready():
+            return  # the lookups would only fail and use up the attempts
+
         try:
             rows = await self.bot.pool.fetch(queries.SELECT_PENDING_MATCH_IDS, MatchState.Pending, MAX_FAILED_LOOKUPS)
         except Exception:
@@ -380,6 +393,7 @@ class FriendsCog(commands.Cog[Dota2Bot]):
 
         Useful to keep W-L as precise as possible. Also the only source of the ``abandon`` flag.
         """
+        await self.bot.wait_until_gc_ready()
         log.debug("Syncing match history of {} friends.", len(self.bot.friends_index))
         for friend in list(self.bot.friends_index.values()):
             await self._sync_history(friend)
@@ -515,7 +529,7 @@ class FriendsCog(commands.Cog[Dota2Bot]):
 
     # --- invites and friends ---
 
-    @commands.Cog.listener()  # ty: ignore[invalid-argument-type]
+    @commands.Cog.listener()
     async def on_invite(self, invite: steam.Invite) -> None:
         """Accept user invites that the bot has asked for recently, decline non-user invites, ignore the rest.
 
@@ -535,17 +549,17 @@ class FriendsCog(commands.Cog[Dota2Bot]):
         if pending is not None and clock.utcnow() - pending.sent_at < PENDING_INVITE_TTL:
             await invite.accept()
 
-    @commands.Cog.listener()  # ty: ignore[invalid-argument-type]
+    @commands.Cog.listener()
     async def on_invite_accept(self, invite: steam.Invite) -> None:
         """Log accepted invites."""
         log.info("Accepted invite: {!r}", invite)
 
-    @commands.Cog.listener()  # ty: ignore[invalid-argument-type]
+    @commands.Cog.listener()
     async def on_invite_decline(self, invite: steam.Invite) -> None:
         """Log declined invites."""
         log.info("Declined invite: {!r}", invite)
 
-    @commands.Cog.listener()  # ty: ignore[invalid-argument-type]
+    @commands.Cog.listener()
     async def on_friend_add(self, steam_friend: steam.Friend) -> None:
         """Save the new friend's account, index them and sync their match history.
 
@@ -572,7 +586,7 @@ class FriendsCog(commands.Cog[Dota2Bot]):
         await self.bot.wait_until_gc_ready()
         await self._sync_history(friend)
 
-    @commands.Cog.listener()  # ty: ignore[invalid-argument-type]
+    @commands.Cog.listener()
     async def on_friend_remove(self, steam_friend: steam.Friend) -> None:
         """Stop tracking someone who is not the bot's friend anymore.
 
