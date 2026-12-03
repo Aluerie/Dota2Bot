@@ -52,7 +52,7 @@ class Incomplete(Activity):
 
 @dataclass(slots=True)
 class Unrecognized(Activity):
-    """Rich Presence status the bot has never seen. The developers get notified about those."""
+    """Rich Presence status the bot has no category for, e.g. the one of a new event game mode."""
 
     status: str
 
@@ -87,7 +87,11 @@ class SpectatingPartialMatch(Activity):
 
 
 class Status(SteampyStrEnum):
-    """Enum describing the "status" field in Steam's Rich Presence."""
+    """Enum describing the "status" field in Steam's Rich Presence.
+
+    Only the statuses that matter for the game-flow logic or need a nicer name have to be here.
+    The rest is an unsupported activity, named with the text Steam itself displays for it.
+    """
 
     # MY OWN ADDITIONS
     RichPresenceNone = "#MY_RP_NONE"  # Rich Presence is None
@@ -116,6 +120,27 @@ class Status(SteampyStrEnum):
     CustomGameLobby = "#DOTA_RP_LOBBY_CUSTOM"
     CoopBot = "#DOTA_RP_COOPBOT"  # cSpell: ignore COOPBOT
     WatchingTI = "#DOTA_RP_WATCHING_TI"
+
+    # The bot hasn't met these yet, they are from the list of texts Steam displays for Dota 2
+    FindingEvent = "#DOTA_RP_FINDING_EVENT_MATCH"
+    FindingYearBeast = "#DOTA_RP_FINDING_YEAR_BEAST_BRAWL"
+    OpenSolo = "#DOTA_RP_OPEN_SOLO"
+    OpenParty = "#DOTA_RP_OPEN_PARTY"
+    BattleCupRegistering = "#DOTA_RP_TOURNEY_REGISTERING"
+    BattleCupFinding = "#DOTA_RP_TOURNEY_FINDING_MATCH"
+    BattleCupIntermission = "#DOTA_RP_TOURNEY_BETWEEN_GAMES"
+    BattleCupProgress = "#DOTA_RP_TOURNEY_GAME_IN_PROGRESS"
+    BattleCupPlaying = "#DOTA_RP_TOURNEY_PLAYING_AS"
+    PlayerDraft = "#DOTA_RP_PLAYER_DRAFT"
+    GameInProgress = "#DOTA_RP_GAME_IN_PROGRESS"
+    LeagueProgress = "#DOTA_RP_LEAGUE_MATCH"
+    LeaguePlaying = "#DOTA_RP_LEAGUE_MATCH_PLAYING_AS"
+    PostGame = "#DOTA_RP_POST_GAME"
+    Disconnecting = "#DOTA_RP_DISCONNECT"
+    Casting = "#DOTA_RP_CASTING"
+    SpectatingWhileFinding = "#DOTA_RP_SPECTATING_WHILE_FINDING"
+    WatchingReplay = "#DOTA_RP_WATCHING_REPLAY"
+    WatchingTournamentReplay = "#DOTA_RP_WATCHING_TOURNAMENT_REPLAY"
 
     @property
     def display_name(self) -> str:
@@ -154,6 +179,25 @@ _DISPLAY_NAMES: dict[Status, str] = {
     Status.Crownfall: "Crownfall activity",
     Status.DarkCarnival: "DarkCarnival activity",
     Status.WatchingTI: "Watching TI",
+    Status.FindingEvent: "Finding An Event Match",
+    Status.FindingYearBeast: "Finding Year Beast Brawl",
+    Status.OpenSolo: "Looking For Party Members",
+    Status.OpenParty: "In Party Looking For Members",
+    Status.BattleCupRegistering: "Registering For Battle Cup",
+    Status.BattleCupFinding: "Finding Battle Cup Opponent",
+    Status.BattleCupIntermission: "Battle Cup (Intermission)",
+    Status.BattleCupProgress: "Playing Battle Cup",
+    Status.BattleCupPlaying: "Playing Battle Cup",
+    Status.PlayerDraft: "Immortal Draft",
+    Status.GameInProgress: "Playing",
+    Status.LeagueProgress: "Playing In A Tournament",
+    Status.LeaguePlaying: "Playing In A Tournament",
+    Status.PostGame: "Post Game",
+    Status.Disconnecting: "Disconnecting",
+    Status.Casting: "Casting",
+    Status.SpectatingWhileFinding: "Finding A Match & Spectating",
+    Status.WatchingReplay: "Watching A Replay",
+    Status.WatchingTournamentReplay: "Watching A Tournament Replay",
 }
 
 _STARTSWITH_MAPPING: dict[Status, str] = {
@@ -169,8 +213,10 @@ class LobbyParam0(StrEnum):
     BotMatch = "#DOTA_lobby_type_name_bot_match"
 
 
-# `param1` is usually a hero level, which is pointless for the game-flow logic to know.
-_IGNORED_RICH_PRESENCE_KEYS = frozenset({"param1"})
+# `param1` is a hero level while playing, which is pointless for the game-flow logic to know.
+# Other statuses use it for something else, e.g. the stage of an event game mode.
+_HERO_LEVEL_KEY = "param1"
+_HERO_LEVEL_STATUSES = frozenset({None, Status.Playing.value})
 
 
 @dataclass(slots=True)
@@ -186,10 +232,13 @@ class RichPresence:
         Rich Presence data without the ignored keys.
     status
         Parsed "status" field. Not used for comparison, as it is derived from ``raw``.
+    localized
+        The text Steam displays for this Rich Presence. Only looked up for statuses the bot has no category for.
     """
 
     raw: dict[str, str]
     status: Status = field(compare=False)
+    localized: str | None = field(default=None, compare=False)
 
     @classmethod
     def from_steam(cls, raw: dict[str, str] | None) -> Self:
@@ -200,7 +249,9 @@ class RichPresence:
         raw
             Rich Presence data of a Steam user. It is ``None`` when the user is offline.
         """
-        data = {k: v for k, v in (raw or {}).items() if k not in _IGNORED_RICH_PRESENCE_KEYS}
+        data = dict(raw or {})
+        if data.get("status") in _HERO_LEVEL_STATUSES:
+            data.pop(_HERO_LEVEL_KEY, None)
         if not data:
             return cls(data, Status.RichPresenceNone)
         return cls(data, Status.try_value(data.get("status", Status.NoStatus.value)))
@@ -208,6 +259,11 @@ class RichPresence:
     @override
     def __repr__(self) -> str:
         return f"<{self.__class__.__name__} status={self.status.name}>"
+
+    @property
+    def display_name(self) -> str:
+        """Chat-send friendly name of what the player is doing."""
+        return self.localized or self.status.display_name
 
     @property
     def party_ids(self) -> list[int]:
@@ -221,6 +277,13 @@ _DASHBOARD_STATUSES = frozenset({
     Status.Idle,
     Status.MainMenu,
     Status.Finding,
+    Status.FindingEvent,
+    Status.FindingYearBeast,
+    Status.OpenSolo,
+    Status.OpenParty,
+    Status.BattleCupRegistering,
+    Status.BattleCupFinding,
+    Status.BattleCupIntermission,
 })
 _PLAYING_STATUSES = frozenset({
     Status.WaitingToLoad,
@@ -230,11 +293,23 @@ _PLAYING_STATUSES = frozenset({
     Status.WaitingForMapToLoad,
     Status.Playing,
     Status.Coaching,
+    Status.PlayerDraft,
+    Status.GameInProgress,
+    Status.LeagueProgress,
+    Status.LeaguePlaying,
+    Status.BattleCupProgress,
+    Status.BattleCupPlaying,
+    Status.PostGame,
+    Status.Disconnecting,
 })
 _WATCHING_STATUSES = frozenset({
     Status.Spectating,
     Status.WatchingTournament,
     Status.WatchingTI,
+    Status.Casting,
+    Status.SpectatingWhileFinding,
+    Status.WatchingReplay,
+    Status.WatchingTournamentReplay,
 })
 _UNSUPPORTED_STATUSES: dict[Status, str] = {
     Status.BotPractice: "Bot matches are not supported",

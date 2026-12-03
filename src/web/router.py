@@ -162,7 +162,7 @@ async def friend(
         "id": streamer.steam.id,
         "name": streamer.steam.name,
         "is_playing_dota": streamer.is_playing_dota(),
-        "status": streamer.rich_presence.status.display_name,
+        "status": streamer.rich_presence.display_name,
         "party": streamer.rich_presence.party_ids,
         "rich_presence": str(streamer.rich_presence),
         "raw_rich_presence": streamer.rich_presence.raw,

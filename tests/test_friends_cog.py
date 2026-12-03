@@ -9,12 +9,13 @@ import datetime as dt
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any, cast
 
+import steam
 from steam.ext import dota2
 
 from core import PendingInvite
 from ext.friends import queries
 from ext.friends.cog import FriendsCog
-from ext.friends.matches import PlayingMatch
+from ext.friends.matches import PlayingMatch, UnsupportedMatch
 from ext.friends.models import Friend
 from ext.friends.presence import RichPresence
 from shared import clock
@@ -57,6 +58,9 @@ def make_cog(pool: FakePool) -> FriendsCog:
     cog.play_matches = {}
     cog.spectate_matches = {}
     cog._reported_statuses = set()
+    cog._localization = None
+    cog._localization_lock = asyncio.Lock()
+    cog._next_localization_fetch = 0.0
     cog._next_lookup = {}
     cog._unstorable_history = {}
     return cog
@@ -282,6 +286,110 @@ class TestUserUpdates:
         asyncio.run(cog.on_user_update(friend.steam, self.user(playing=True)))
 
         assert friend.live_match is match
+
+
+class TestUnrecognizedStatus:
+    """Statuses the bot has no category for."""
+
+    STATUS = "#DOTA_RP_PLAYING_DARK_CARNIVAL_MATCH_STAGE"
+    # Steam's casing is different from the one in Rich Presence
+    TOKENS = (
+        (STATUS.lower(), "Midway of Madness: {%param0%} - {%param1%}"),
+        ("#dota_rp_darkcarnival_difficulty_0", "Clown"),
+        ("#darkcarnival_roundname_stage1_1", "Stage 1-1"),
+    )
+
+    def prepare(self, *responses: tuple[tuple[str, str], ...] | Exception) -> tuple[FriendsCog, Friend, list[str]]:
+        """Make the cog, a friend in Dark Carnival and the list notifications go to.
+
+        Steam answers localization requests with the responses, one after another.
+        """
+        cog = make_cog(FakePool())
+        notifications: list[str] = []
+        remaining = iter(responses)
+
+        async def rich_presence_localization() -> steam.RichPresenceLocalization:
+            response = next(remaining)
+            if isinstance(response, Exception):
+                raise response
+            return steam.RichPresenceLocalization(steam.DOTA2, response)
+
+        async def notify_developers(text: str) -> None:
+            notifications.append(text)
+
+        app = SimpleNamespace(rich_presence_localization=rich_presence_localization)
+        cog.bot.get_app = lambda _: app  # ty: ignore[invalid-assignment]
+        cog.bot.notify_developers = notify_developers  # ty: ignore[invalid-assignment]
+
+        friend = make_friend()
+        friend.rich_presence = RichPresence.from_steam({
+            "status": self.STATUS,
+            "param0": "#DOTA_RP_DarkCarnival_Difficulty_0",
+            "param1": "#DarkCarnival_RoundName_Stage1_1",
+            "WatchableGameID": GAME_ID,
+        })
+        return cog, friend, notifications
+
+    def test_steam_knows_its_text(self) -> None:
+        cog, friend, notifications = self.prepare(self.TOKENS)
+        previous = make_pending_match(cog)
+        previous.state = MatchState.Live
+        friend.live_match = previous
+        previous.friends.add(friend)
+
+        asyncio.run(cog.analyze_rich_presence(friend))
+
+        assert isinstance(friend.live_match, UnsupportedMatch)
+        assert friend.live_match.message == "Midway of Madness: Clown - Stage 1-1 is not supported"
+        assert friend.rich_presence.display_name == "Midway of Madness: Clown - Stage 1-1"
+        assert previous.state == MatchState.Pending
+        assert not notifications
+
+    def test_steam_does_not_know_it_either(self) -> None:
+        # the second analysis is within the cooldown, so there is only one request
+        cog, friend, notifications = self.prepare(())
+
+        async def analyze_twice() -> None:
+            await cog.analyze_rich_presence(friend)
+            await cog.analyze_rich_presence(friend)
+
+        asyncio.run(analyze_twice())
+
+        assert friend.live_match is None
+        assert len(notifications) == 1
+        assert self.STATUS in notifications[0]
+
+    def test_text_added_by_a_dota_update(self) -> None:
+        cog, friend, notifications = self.prepare(self.TOKENS)
+        cog._localization = steam.RichPresenceLocalization(steam.DOTA2, [("#DOTA_RP_INIT", "Main Menu")])
+
+        asyncio.run(cog.analyze_rich_presence(friend))
+
+        assert isinstance(friend.live_match, UnsupportedMatch)
+        assert not notifications
+
+    def test_failed_request(self, caplog: pytest.LogCaptureFixture) -> None:
+        cog, friend, notifications = self.prepare(TimeoutError())
+
+        asyncio.run(cog.analyze_rich_presence(friend))
+
+        assert "Failed to get the Rich Presence localization" in caplog.text
+        assert len(notifications) == 1
+
+    def test_friend_moves_on_during_the_request(self) -> None:
+        cog, friend, notifications = self.prepare(self.TOKENS)
+
+        async def move_on() -> None:
+            async with cog._localization_lock:
+                analysis = asyncio.create_task(cog.analyze_rich_presence(friend))
+                await asyncio.sleep(0.01)
+                friend.rich_presence = RichPresence.from_steam({"status": "#DOTA_RP_INIT"})
+            await analysis
+
+        asyncio.run(move_on())
+
+        assert friend.live_match is None
+        assert not notifications
 
 
 def test_outcomes_are_not_looked_up_without_the_game_coordinator() -> None:

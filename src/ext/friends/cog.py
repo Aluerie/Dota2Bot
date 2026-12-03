@@ -25,7 +25,7 @@ from shared.concepts import prefixed_logger, tasks
 
 from . import queries
 from .matches import LiveMatchBatcher, PlayingMatch, SpectatingMatch, TrackedMatch, UnsupportedMatch, get_or_create
-from .models import Friend
+from .models import DOTA_APP_ID, Friend
 from .presence import (
     Dashboard,
     PlayingPartialMatch,
@@ -58,6 +58,8 @@ MATCH_HISTORY_MAX_AGE = dt.timedelta(hours=48)
 LIVE_MATCH_MAX_AGE = dt.timedelta(hours=8)
 MATCHES_KEPT_PER_FRIEND = 20
 PENDING_INVITE_TTL = dt.timedelta(minutes=10)
+LOCALIZATION_TIMEOUT = 15  # seconds Steam gets to send the texts it displays for Rich Presence
+LOCALIZATION_COOLDOWN = 10 * 60  # seconds before the texts can be requested again to look for a missing one
 
 
 def deleted_count(status: str) -> int:
@@ -91,6 +93,10 @@ class FriendsCog(commands.Cog[Dota2Bot]):
         self.live_match_batcher = LiveMatchBatcher(lambda lobby_ids: self.bot.live_matches(lobby_ids=lobby_ids))
 
         self._reported_statuses: set[str] = set()
+        # the texts Steam displays for Rich Presence, requested when the first unrecognized status comes
+        self._localization: steam.RichPresenceLocalization | None = None
+        self._localization_lock = asyncio.Lock()
+        self._next_localization_fetch: float = 0.0  # `time.monotonic()`
         # pending match id -> `time.monotonic()` of its next outcome lookup, only for matches that failed one
         self._next_lookup: dict[int, float] = {}
         # (friend id, match id) -> start time of match history entries that can't be saved
@@ -231,11 +237,9 @@ class FriendsCog(commands.Cog[Dota2Bot]):
                 live = get_or_create(self.spectate_matches, server, lambda: SpectatingMatch(self.bot, server))
                 await self._attach(friend, live)
             case UnsupportedPartialMatch(msg=msg):
-                current = friend.live_match
-                if not (isinstance(current, UnsupportedMatch) and current.message == msg):
-                    await self._attach(friend, UnsupportedMatch(self.bot, msg))
+                await self._attach_unsupported(friend, msg)
             case Unrecognized(status=status):
-                await self._report_unrecognized(friend, status)
+                await self._handle_unrecognized(friend, status)
             case _:
                 # Incomplete activities - wait for confirmed activities.
                 pass
@@ -245,6 +249,62 @@ class FriendsCog(commands.Cog[Dota2Bot]):
             await self.conclude_match(friend)
         friend.live_match = live
         live.add_friend(friend)
+
+    async def _attach_unsupported(self, friend: Friend, msg: str) -> None:
+        current = friend.live_match
+        if not (isinstance(current, UnsupportedMatch) and current.message == msg):
+            await self._attach(friend, UnsupportedMatch(self.bot, msg))
+
+    async def _get_localization(self, status: str) -> steam.RichPresenceLocalization | None:
+        """Get the texts Steam displays for Dota 2's Rich Presence.
+
+        They are requested again when the status is missing, because Dota 2 updates add new ones.
+
+        Parameters
+        ----------
+        status
+            Raw status that is going to be looked up.
+        """
+        async with self._localization_lock:
+            missing = self._localization is None or status not in self._localization
+            if missing and time.monotonic() >= self._next_localization_fetch:
+                self._next_localization_fetch = time.monotonic() + LOCALIZATION_COOLDOWN
+                try:
+                    async with asyncio.timeout(LOCALIZATION_TIMEOUT):
+                        self._localization = await self.bot.get_app(DOTA_APP_ID).rich_presence_localization()
+                except Exception:
+                    log.exception("Failed to get the Rich Presence localization")
+            return self._localization
+
+    async def _handle_unrecognized(self, friend: Friend, status: str) -> None:
+        """Treat a status without a category as an unsupported activity, named the way Steam displays it.
+
+        The developers only get notified when Steam has no text for the status either.
+
+        Parameters
+        ----------
+        friend
+            The friend with the status.
+        status
+            Raw status.
+        """
+        rich_presence = friend.rich_presence
+        localization = await self._get_localization(status)
+        if friend.rich_presence is not rich_presence or not friend.is_playing_dota():
+            return  # they have moved on in the meantime, that update is handled on its own
+
+        text = None
+        if localization is not None:
+            text = localization.format(rich_presence.raw | {"steam_display": status})
+        if text is None:
+            await self._report_unrecognized(friend, status)
+            return
+
+        if status not in self._reported_statuses:
+            self._reported_statuses.add(status)
+            log.info("Rich Presence status `{}` has no category, treating it as unsupported: {}", status, text)
+        rich_presence.localized = text
+        await self._attach_unsupported(friend, f"{text} is not supported")
 
     async def _report_unrecognized(self, friend: Friend, status: str) -> None:
         if status in self._reported_statuses:

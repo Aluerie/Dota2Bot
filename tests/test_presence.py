@@ -46,6 +46,18 @@ class TestRichPresence:
         two = RichPresence.from_steam({"status": "#DOTA_RP_PLAYING_AS", "param1": "4"})
         assert one == two
 
+    def test_param1_is_only_ignored_when_it_is_a_hero_level(self) -> None:
+        status = "#DOTA_RP_PLAYING_DARK_CARNIVAL_MATCH_STAGE"
+        one = RichPresence.from_steam({"status": status, "param1": "#DarkCarnival_RoundName_Stage1_1"})
+        two = RichPresence.from_steam({"status": status, "param1": "#DarkCarnival_RoundName_Stage1_2"})
+        assert one != two
+
+    def test_display_name_prefers_the_localized_text(self) -> None:
+        rich_presence = RichPresence.from_steam({"status": "#DOTA_RP_SOMETHING_NEW"})
+        assert rich_presence.display_name == "#DOTA_RP_SOMETHING_NEW"
+        rich_presence.localized = "Something New"
+        assert rich_presence.display_name == "Something New"
+
     def test_meaningful_keys_affect_equality(self) -> None:
         one = RichPresence.from_steam({"status": "#DOTA_RP_PLAYING_AS", "WatchableGameID": "1"})
         two = RichPresence.from_steam({"status": "#DOTA_RP_PLAYING_AS", "WatchableGameID": "2"})
@@ -71,6 +83,10 @@ class TestClassify:
 
     def test_playing(self) -> None:
         raw = {"status": "#DOTA_RP_PLAYING_AS", "WatchableGameID": "123"}
+        assert classify_raw(raw) == PlayingPartialMatch("123")
+
+    def test_tournament_match(self) -> None:
+        raw = {"status": "#DOTA_RP_LEAGUE_MATCH_PLAYING_AS", "WatchableGameID": "123"}
         assert classify_raw(raw) == PlayingPartialMatch("123")
 
     def test_playing_with_zero_game_id_is_incomplete(self) -> None:
