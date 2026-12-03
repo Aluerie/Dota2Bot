@@ -97,10 +97,6 @@ class Status(SteampyStrEnum):
     RichPresenceNone = "#MY_RP_NONE"  # Rich Presence is None
     NoStatus = "#MY_NO_STATUS"  # Somehow "status" field is missing from Rich Presence
 
-    # SPECIAL CASES
-    Crownfall = "#SPECIAL_CROWNFALL"
-    DarkCarnival = "#SPECIAL_DARKCARNIVAL"
-
     # DOTA_RP
     Idle = "#DOTA_RP_IDLE"
     MainMenu = "#DOTA_RP_INIT"
@@ -147,14 +143,6 @@ class Status(SteampyStrEnum):
         """Chat-send friendly display name. Falls back to the raw status value."""
         return _DISPLAY_NAMES.get(self, self.value)
 
-    @override
-    @classmethod
-    def try_value(cls, value: str) -> Status:
-        for status, starts in _STARTSWITH_MAPPING.items():
-            if value.startswith(starts):
-                return status
-        return super().try_value(value)
-
 
 _DISPLAY_NAMES: dict[Status, str] = {
     Status.RichPresenceNone: "Offline/Invisible",
@@ -176,8 +164,6 @@ _DISPLAY_NAMES: dict[Status, str] = {
     Status.CustomGameProgress: "Custom Game",
     Status.CustomGameLobby: "Custom Game Lobby",
     Status.CoopBot: "Coop vs Bots",
-    Status.Crownfall: "Crownfall activity",
-    Status.DarkCarnival: "DarkCarnival activity",
     Status.WatchingTI: "Watching TI",
     Status.FindingEvent: "Finding An Event Match",
     Status.FindingYearBeast: "Finding Year Beast Brawl",
@@ -198,11 +184,6 @@ _DISPLAY_NAMES: dict[Status, str] = {
     Status.SpectatingWhileFinding: "Finding A Match & Spectating",
     Status.WatchingReplay: "Watching A Replay",
     Status.WatchingTournamentReplay: "Watching A Tournament Replay",
-}
-
-_STARTSWITH_MAPPING: dict[Status, str] = {
-    Status.Crownfall: "#DOTA_Crownfall",
-    Status.DarkCarnival: "#DOTA_DarkCarnival",
 }
 
 
@@ -316,8 +297,6 @@ _UNSUPPORTED_STATUSES: dict[Status, str] = {
     Status.PrivateLobby: "Private lobbies (this includes draft in public lobbies) are not supported",
     Status.CustomGameProgress: "Custom games are not supported",
     Status.CustomGameLobby: "Custom games are not supported",
-    Status.Crownfall: "Crownfall activities are not supported",
-    Status.DarkCarnival: "Dark Carnival activities are not supported",
     Status.CoopBot: "Coop vs Bots matches are not supported",
 }
 

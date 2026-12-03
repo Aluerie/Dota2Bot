@@ -35,9 +35,6 @@ class TestRichPresence:
     def test_known_status(self) -> None:
         assert RichPresence.from_steam({"status": "#DOTA_RP_INIT"}).status == Status.MainMenu
 
-    def test_prefix_status(self) -> None:
-        assert Status.try_value("#DOTA_Crownfall_Whatever") == Status.Crownfall
-
     def test_display_name(self) -> None:
         assert Status.Playing.display_name == "Playing"
 
