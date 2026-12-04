@@ -10,7 +10,7 @@ import uvicorn
 
 from config import env
 from core.bot import Dota2Bot
-from shared import runtime
+from shared import runtime, ut
 from shared.concepts import db, logs
 from web.app import MyFastAPI
 from web.router import router
@@ -60,7 +60,7 @@ def launch() -> None:
         level=env.LOG_LEVEL,
     ):
         try:
-            asyncio.run(runtime.run_until_sigterm(start_the_bot()))
+            ut.run(runtime.run_until_sigterm(start_the_bot()))
         except KeyboardInterrupt:
             print("Aborted! The bot was interrupted with `KeyboardInterrupt`!")  # ruff: ignore[print]
 
