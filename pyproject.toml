@@ -4,27 +4,22 @@ version = "0.1.0"
 description = "Steam bot that follows streamers through its friend list and reports what they are doing in Dota 2"
 readme = "README.md"
 requires-python = ">=3.15"
-# The runtime dependencies of `src/shared` have to be here too, see its `pyproject.toml`.
 dependencies = [
     "aiohttp",
-    "asyncpg",
-    "click>=8.5.0",
     "discord-py[speed]",
     "fastapi[standard-no-fastapi-cloud-cli]",
     "loguru>=0.8.0",
-    "lru-dict>=1.4.1",
-    "orjson",
     "pydantic-settings",
-    "pygit2>=1.21.0",
-    "python-dateutil>=2.9.0.post0",
+    "shared-bot-utilities",
     "steamio",
-    "uvloop>=0.23.0 ; sys_platform == 'linux'",
 ]
 
 [dependency-groups]
 dev = ["asyncpg-stubs", "pytest", "ty", "ruff"]
 
 [tool.uv.sources]
+# A checkout of github.com/Aluerie/Shared-Bot-Utilities next to this repository's folder.
+shared-bot-utilities = { path = "../Shared-Bot-Utilities", editable = true }
 steamio = { git = "https://github.com/Aluerie/steam.py", rev = "main" }
 
 
@@ -32,12 +27,6 @@ steamio = { git = "https://github.com/Aluerie/steam.py", rev = "main" }
 pythonpath = ["src"]
 testpaths = ["tests"]
 
-
-[tool.ty.src]
-exclude = [
-    "src/shared/tests", # the submodule's own tests run in its own CI
-    "src/shared/timeparse.py", # needs `dateparser`, which this bot doesn't use
-]
 
 [tool.ty.rules]
 all = "error"
@@ -52,10 +41,7 @@ unsound-yield = "ignore"
 line-length = 120
 target-version = "py315"
 preview = true
-exclude = [
-    ".venv",
-    "src/shared/tests",
-] # the submodule's own tests run in its own CI
+exclude = [".venv"]
 src = ["src"]
 
 
@@ -142,6 +128,7 @@ skip-magic-trailing-comma = false
 line-ending = "lf"
 
 [tool.ruff.lint.isort]
+known-first-party = ["shared"] # installed from ../Shared-Bot-Utilities, but it's my own code: keep it next to `core`, `utils`
 split-on-trailing-comma = true
 combine-as-imports = true
 

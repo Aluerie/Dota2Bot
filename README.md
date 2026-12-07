@@ -27,7 +27,6 @@ for a Twitch bot.
 | `src/web/` | FastAPI app and routes (`127.0.0.1:8000`) |
 | `src/ext/friends/` | Rich Presence, live matches, match history (`presence`, `models`, `matches`, `queries`, `cog`) |
 | `src/ext/datafeed.py` | Daily refresh of the Dota 2 items in the database |
-| `src/shared/` | Git submodule with the code shared with other bots |
 | `migrations/` | Database schema, applied in order |
 
 ## Local API
@@ -49,7 +48,9 @@ The local API doesn't log every request, but it does log the ones rejected for a
 Requires Python 3.14 and [uv](https://docs.astral.sh/uv/).
 
 ```sh
-git clone --recurse-submodules <repo url>
+git clone <repo url>
+# the bot installs `shared-bot-utilities` (code shared with my other bots) from a checkout next to its folder
+git clone https://github.com/Aluerie/Shared-Bot-Utilities.git ../Shared-Bot-Utilities
 cp .env.example .env   # fill in the values
 # run migrations/*.sql in order against your PostgreSQL database, after IreBot's (it needs `irenesbot.tokens`)
 make run
