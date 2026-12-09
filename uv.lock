@@ -1498,7 +1498,7 @@ wheels = [
 [[package]]
 name = "steamio"
 version = "1.3.0+fork.1"
-source = { git = "https://github.com/Aluerie/steam.py?rev=main#4d0ac84f1e33682da408bb5a16dbc02467c816f2" }
+source = { git = "https://github.com/Aluerie/steam.py?rev=main#c7d6763661870930ee47745685d00b8ed2c4fee8" }
 dependencies = [
     { name = "aiohttp" },
     { name = "beautifulsoup4" },
