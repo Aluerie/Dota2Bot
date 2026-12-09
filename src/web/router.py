@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import contextlib
+import datetime as dt
 import secrets
 from typing import TYPE_CHECKING, Annotated, cast
 
@@ -19,8 +20,9 @@ from core import PendingInvite
 from ext.friends import queries
 from ext.friends.models import rank_display_name
 from shared import clock
+from shared.apis import local
+from shared.apis.local import MatchState
 from shared.concepts import prefixed_logger
-from shared.typings import local as schemas  # ruff: ignore[typing-only-first-party-import]
 from utils import const
 
 if TYPE_CHECKING:
@@ -32,6 +34,9 @@ if TYPE_CHECKING:
 
 
 log = prefixed_logger("🌐")
+
+# Matches further apart than this belong to different gaming sessions (`!wl`, `!played`).
+GAMING_SESSION_GAP = dt.timedelta(hours=6)
 
 
 api_key_header = APIKeyHeader(name="X-API-Key", auto_error=False)
@@ -125,6 +130,9 @@ async def convert_argument_to_user(bot: Dota2Bot, argument: str) -> User:
 ########################################################################################################################
 
 
+# --- Steam & Dota 2 ---------------------------------------------------------------------------------------------------
+
+
 @router.get("/friend/{friend_id}")
 async def friend(
     friend_id: Annotated[
@@ -138,7 +146,7 @@ async def friend(
         ),
     ],
     request: Request,
-) -> schemas.Friend:
+) -> local.Friend:
     """Get the current state of a streamer from the bot's friend list."""
     bot = get_bot(request)
     require_gc_ready(bot)
@@ -158,44 +166,42 @@ async def friend(
         )
 
     live = streamer.live_match
-    return {
-        "id": streamer.steam.id,
-        "name": streamer.steam.name,
-        "is_playing_dota": streamer.is_playing_dota(),
-        "status": streamer.rich_presence.display_name,
-        "party": streamer.rich_presence.party_ids,
-        "rich_presence": str(streamer.rich_presence),
-        "raw_rich_presence": streamer.rich_presence.raw,
-        "live_match": {
-            "id": live.id,
-            "game_mode": live.game_mode,
-            "lobby_type": live.lobby_type,
-            "tag": live.tag,
-            "message": live.message,
-            "server_steam_id": live.server_steam_id,
-            "players": [
-                {
-                    "id": player.id,
-                    "player_slot": player.player_slot,
-                    "lifetime_games": player.lifetime_games,
-                    "rank_display_name": player.rank_display_name,
-                    "hero_id": player.hero.id,
-                }
+    return local.Friend(
+        id=streamer.steam.id,
+        name=streamer.steam.name,
+        is_playing_dota=streamer.is_playing_dota(),
+        status=streamer.rich_presence.display_name,
+        party=streamer.rich_presence.party_ids,
+        rich_presence=str(streamer.rich_presence),
+        raw_rich_presence=streamer.rich_presence.raw,
+        live_match=local.FriendLiveMatch(
+            id=live.id,
+            game_mode=live.game_mode,
+            lobby_type=live.lobby_type,
+            tag=live.tag,
+            message=live.message,
+            server_steam_id=live.server_steam_id,
+            players=[
+                local.FriendLiveMatchPlayer(
+                    id=player.id,
+                    player_slot=player.player_slot,
+                    lifetime_games=player.lifetime_games,
+                    rank_display_name=player.rank_display_name,
+                    hero=player.hero,
+                )
                 for player in live.players.values()
             ],
-            "started_at": str(live.started_at),
-            "average_mmr": live.average_mmr,
-            "state": live.state,
-        }
+            started_at=live.started_at,
+            average_mmr=live.average_mmr,
+            state=live.state,
+        )
         if live is not None
         else None,
-    }
+    )
 
 
-@router.get("/minimal/{match_id}")
-async def minimal(match_id: int, request: Request) -> schemas.MinimalMatch:
-    """Get minimal information about a finished match."""
-    bot = get_bot(request)
+async def fetch_minimal_match(bot: Dota2Bot, match_id: int) -> local.MinimalMatch:
+    """Fetch minimal information about a finished match, turning the Game Coordinator's failures into HTTP errors."""
     require_gc_ready(bot)
     with gc_timeout():
         try:
@@ -206,26 +212,32 @@ async def minimal(match_id: int, request: Request) -> schemas.MinimalMatch:
                 status_code=status.HTTP_404_NOT_FOUND,
                 detail="I can't find such a match in the match history",
             ) from None
-    return {
-        "id": match.id,
-        "lobby_type": match.lobby_type,
-        "game_mode": match.game_mode,
-        "radiant_score": match.radiant_score,
-        "dire_score": match.dire_score,
-        "outcome": match.outcome,
-        "players": [
-            {
-                "id": player.id,
-                "hero_id": player.hero.id,
-                "kills": player.kills,
-                "deaths": player.deaths,
-                "assists": player.assists,
-            }
+    return local.MinimalMatch(
+        id=match.id,
+        game_mode=match.game_mode,
+        lobby_type=match.lobby_type,
+        start_dt=match.start_time,
+        duration=match.duration,
+        outcome=match.outcome,
+        radiant_score=match.radiant_score,
+        dire_score=match.dire_score,
+        players=[
+            local.MinimalMatchPlayer(
+                id=player.id,
+                hero=player.hero,
+                kills=player.kills,
+                deaths=player.deaths,
+                assists=player.assists,
+            )
             for player in match.players
         ],
-        "start_time": str(match.start_time),
-        "duration": int(match.duration.total_seconds()),
-    }
+    )
+
+
+@router.get("/minimal/{match_id}")
+async def minimal(match_id: int, request: Request) -> local.MinimalMatch:
+    """Get minimal information about a finished match."""
+    return await fetch_minimal_match(get_bot(request), match_id)
 
 
 @router.get("/previous_match/{friend_id}")
@@ -233,7 +245,7 @@ async def previous_match(
     friend_id: int,
     request: Request,
     index: Annotated[int, Query(ge=0, lt=20, description="How far to look back: 0 is the latest match")] = 0,
-) -> schemas.PreviousMatch:
+) -> local.PreviousMatch:
     """Get a match from the account's match history."""
     bot = get_bot(request)
     require_gc_ready(bot)
@@ -245,52 +257,47 @@ async def previous_match(
             detail="It seems I can't see this match in the account's match history",
         )
     match = matches[index]
-    return {
-        "id": match.id,
-        "hero_id": match.hero.id,
-        "win": match.win,
-        "abandon": match.abandon,
-        "game_mode": match.game_mode,
-        "lobby_type": match.lobby_type,
-        "start_time": str(match.start_time),
-        "duration": int(match.duration.total_seconds()),
-    }
+    return local.PreviousMatch(
+        id=match.id,
+        game_mode=match.game_mode,
+        lobby_type=match.lobby_type,
+        start_dt=match.start_time,
+        duration=match.duration,
+        hero=match.hero,
+        win=match.win,
+        abandon=match.abandon,
+    )
 
 
 @router.get("/profile_card/{friend_id}")
-async def profile_card(friend_id: int, request: Request) -> schemas.ProfileCard:
+async def profile_card(friend_id: int, request: Request) -> local.ProfileCard:
     """Get the account's Dota 2 rank medal."""
     bot = get_bot(request)
     require_gc_ready(bot)
     with gc_timeout():
         card = await bot.create_partial_user(friend_id).dota2_profile_card()
-    return {
-        "rank_display_name": rank_display_name(card),
-    }
+    return local.ProfileCard(rank_display_name=rank_display_name(card))
 
 
 @router.get("/steam_user/{friend_id}")
-async def steam_user(friend_id: int, request: Request) -> schemas.SteamUser:
+async def steam_user(friend_id: int, request: Request) -> local.SteamUser:
     """Get Steam User Information by their friend_id."""
     user = await fetch_user_by_friend_id(get_bot(request), friend_id)
-    return {
-        "id": user.id,
-        "name": user.name,
-    }
+    return local.SteamUser(id=user.id, name=user.name)
 
 
 @router.get("/steam_user_convert/{argument:path}", name="path-convertor")
-async def steam_user_convert(argument: str, request: Request) -> schemas.SteamUser:
+async def steam_user_convert(argument: str, request: Request) -> local.SteamUser:
     """Get Steam User Information by anything that identifies them: any kind of Steam ID or a profile url."""
     user = await convert_argument_to_user(get_bot(request), argument)
-    return {
-        "id": user.id,
-        "name": user.name,
-    }
+    return local.SteamUser(id=user.id, name=user.name)
+
+
+# --- Streamers (by Twitch id) -----------------------------------------------------------------------------------------
 
 
 @router.post(path="/accept_invite/")
-async def accept_invite(friend_id: int, twitch_id: str, request: Request) -> schemas.SteamUser:
+async def accept_invite(friend_id: int, twitch_id: str, request: Request) -> local.SteamUser:
     """Allow the bot to accept a friend invite from this Steam user for the next few minutes."""
     bot = get_bot(request)
     # checked now, otherwise saving the account fails only once the friend is added
@@ -301,7 +308,62 @@ async def accept_invite(friend_id: int, twitch_id: str, request: Request) -> sch
         )
     user = await fetch_user_by_friend_id(bot, friend_id)
     bot.pending_invites[user.id] = PendingInvite(clock.utcnow(), twitch_id)
-    return {
-        "id": user.id,
-        "name": user.name,
-    }
+    return local.SteamUser(id=user.id, name=user.name)
+
+
+@router.get("/streamer/{twitch_id}")
+async def streamer(twitch_id: str, request: Request) -> local.StreamerAccount:
+    """Get the Steam account the streamer has been seen on last: the one the bots' commands are about."""
+    row = await get_bot(request).pool.fetchrow(queries.SELECT_STREAMER_ACCOUNT, twitch_id)
+    if row is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="There is no steam accounts associated with this twitch channel",
+        )
+    return local.StreamerAccount(friend_id=row["friend_id"], last_seen=row["last_seen"])
+
+
+@router.delete("/streamer/{twitch_id}")
+async def delete_streamer(twitch_id: str, request: Request) -> list[int]:
+    """Forget the streamer's Steam accounts. Returns their friend ids, empty if there were none.
+
+    Their match history goes with the next clean up. They stay in the bot's friend list.
+    """
+    rows = await get_bot(request).pool.fetch(queries.DELETE_STREAMER_ACCOUNTS, twitch_id)
+    friend_ids = [row["friend_id"] for row in rows]
+    if friend_ids:
+        log.info("Forgot the Steam accounts {} of the Twitch streamer {}", friend_ids, twitch_id)
+    return friend_ids
+
+
+@router.get("/streamer/{twitch_id}/last_game")
+async def last_game(twitch_id: str, request: Request) -> local.LastGame:
+    """Get the streamer's last finished game."""
+    bot = get_bot(request)
+    row = await bot.pool.fetchrow(queries.SELECT_LAST_GAME, twitch_id, MatchState.Live)
+    if row is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="No last game found: the bot hasn't recorded any streamer's games",
+        )
+    return local.LastGame(friend_id=row["friend_id"], match=await fetch_minimal_match(bot, row["match_id"]))
+
+
+@router.get("/streamer/{twitch_id}/session_matches")
+async def session_matches(
+    twitch_id: str,
+    request: Request,
+    since: Annotated[dt.datetime | None, Query(description="Only the matches started after this")] = None,
+) -> list[local.SessionMatch]:
+    """Get the streamer's finished and pending matches of the current gaming session, the newest first."""
+    rows = await get_bot(request).pool.fetch(
+        queries.SELECT_SESSION_MATCHES, twitch_id, MatchState.Live, since, GAMING_SESSION_GAP
+    )
+    return [local.SessionMatch.model_validate(dict(row)) for row in rows]
+
+
+@router.get("/streamer/{twitch_id}/played_with/{match_id}")
+async def played_with(twitch_id: str, match_id: int, request: Request) -> list[local.PlayedWith]:
+    """Get the players of the match whom the streamer has already played with during the gaming session."""
+    rows = await get_bot(request).pool.fetch(queries.SELECT_PLAYED_WITH, match_id, twitch_id, GAMING_SESSION_GAP)
+    return [local.PlayedWith.model_validate(dict(row)) for row in rows]

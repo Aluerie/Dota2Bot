@@ -26,7 +26,6 @@ for a Twitch bot.
 | `src/core/` | The bot class |
 | `src/web/` | FastAPI app and routes (`127.0.0.1:8000`) |
 | `src/ext/friends/` | Rich Presence, live matches, match history (`presence`, `models`, `matches`, `queries`, `cog`) |
-| `src/ext/datafeed.py` | Daily refresh of the Dota 2 items in the database |
 | `migrations/` | Database schema, applied in order |
 
 ## Local API
@@ -34,6 +33,11 @@ for a Twitch bot.
 The API listens on `127.0.0.1:8000` only, and every request has to carry the shared secret in the `X-API-Key` header.
 Put the same `LOCAL_API_KEY` into the `.env` of this bot and of every bot that calls it
 (`shared.apis.local.LocalAPI` sends it).
+
+The responses are the Pydantic models of `shared.apis.local`, so the bot and its client share one contract.
+The `/streamer/{twitch_id}/...` routes answer the questions about a streamer's recorded matches
+(last game, `!wl` session, `!played`), so other bots don't need to read this bot's tables.
+The interactive docs are at `http://127.0.0.1:8000/docs` while the bot runs.
 
 ## Logging
 

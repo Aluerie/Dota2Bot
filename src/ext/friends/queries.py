@@ -16,13 +16,18 @@ __all__ = (
     "DELETE_ABANDONED_PENDING_MATCHES",
     "DELETE_MATCHES_BEYOND_KEPT_LIMIT",
     "DELETE_STALE_LIVE_MATCHES",
+    "DELETE_STREAMER_ACCOUNTS",
     "INSERT_ACCOUNT",
     "INSERT_HISTORY_MATCH",
     "INSERT_HISTORY_PLAYER",
     "INSERT_MATCH",
     "INSERT_MATCH_PLAYER",
     "RESUME_MATCH",
+    "SELECT_LAST_GAME",
     "SELECT_PENDING_MATCH_IDS",
+    "SELECT_PLAYED_WITH",
+    "SELECT_SESSION_MATCHES",
+    "SELECT_STREAMER_ACCOUNT",
     "SELECT_TWITCH_ACCOUNT_EXISTS",
     "UPDATE_ACCOUNT_LAST_SEEN",
     "UPDATE_HISTORY_ABANDON",
@@ -108,4 +113,107 @@ DELETE_STALE_LIVE_MATCHES = """
 DELETE_ABANDONED_PENDING_MATCHES = """
     DELETE FROM dota_matches
     WHERE live = $1 AND outcome IS NULL AND failed >= $2 AND start_time < $3;
+"""
+
+# --- Local API: what the other bots ask about a streamer, by their Twitch id ------------------------------------------
+
+# The account the streamer has been seen on last is the one the bots' commands are about.
+SELECT_STREAMER_ACCOUNT = """
+    SELECT friend_id, last_seen
+    FROM dota_accounts
+    WHERE twitch_id = $1
+    ORDER BY last_seen DESC NULLS LAST
+    LIMIT 1;
+"""
+# Their matches go with the next clean up, see `DELETE_MATCHES_BEYOND_KEPT_LIMIT`.
+DELETE_STREAMER_ACCOUNTS = "DELETE FROM dota_accounts WHERE twitch_id = $1 RETURNING friend_id;"
+
+# $2: `MatchState.Live`, so the match is over.
+SELECT_LAST_GAME = """
+    SELECT p.match_id, p.friend_id
+    FROM dota_matches AS m
+    JOIN dota_match_players AS p ON m.match_id = p.match_id
+    JOIN dota_accounts AS a ON a.friend_id = p.friend_id
+    WHERE a.twitch_id = $1 AND m.live > $2
+    ORDER BY m.start_time DESC
+    LIMIT 1;
+"""
+
+# The matches of the current gaming session (no gap longer than $4 between them), the newest first.
+# $2: `MatchState.Live`, so the match is over; $3: only the matches started after it, e.g. the start of the stream.
+SELECT_SESSION_MATCHES = """
+    WITH matches AS (
+        SELECT
+            d.friend_id,
+            m.start_time,
+            m.lobby_type,
+            m.game_mode,
+            m.outcome,
+            p.player_slot,
+            p.abandon,
+            LAG(m.start_time) OVER (ORDER BY m.start_time DESC) - m.start_time AS gap_to_newer
+        FROM dota_matches AS m
+        JOIN dota_match_players AS p ON p.match_id = m.match_id
+        JOIN dota_accounts AS d ON d.friend_id = p.friend_id
+        WHERE d.twitch_id = $1
+          AND m.live > $2
+          AND ($3::timestamptz IS NULL OR m.start_time > $3)
+    )
+    SELECT friend_id, start_time, lobby_type, game_mode, outcome, player_slot, abandon
+    FROM matches
+    WHERE start_time > COALESCE(
+        (SELECT MAX(start_time) FROM matches WHERE gap_to_newer > $4),
+        '-infinity'::timestamptz
+    )
+    ORDER BY start_time DESC;
+"""
+
+# The players of match $1 whom the streamer $2 (Twitch id) has already met during the gaming session
+# (no gap longer than $3 between the matches), with the hero they had back then and how many matches ago it was.
+SELECT_PLAYED_WITH = """
+    WITH me AS (
+        SELECT p.friend_id
+        FROM dota_match_players AS p
+        JOIN dota_accounts AS a USING (friend_id)
+        WHERE p.match_id = $1
+          AND a.twitch_id = $2
+        LIMIT 1
+    ),
+    live AS (
+        SELECT start_time
+        FROM dota_matches
+        WHERE match_id = $1
+    ),
+    history AS (
+        SELECT
+            m.match_id,
+            m.start_time,
+            LEAD(m.start_time) OVER (ORDER BY m.start_time) - m.start_time AS gap_to_next
+        FROM dota_matches AS m
+        JOIN dota_match_players AS p USING (match_id)
+        WHERE p.friend_id = (SELECT friend_id FROM me)
+          AND (m.failed = 0 OR m.match_id = $1)
+          AND m.start_time <= (SELECT start_time FROM live)
+    ),
+    session_matches AS (
+        SELECT
+            h.match_id,
+            ROW_NUMBER() OVER (ORDER BY h.start_time DESC) - 1 AS matches_ago
+        FROM history AS h
+        WHERE h.start_time > COALESCE(
+            (SELECT MAX(start_time) FROM history WHERE gap_to_next > $3),
+            '-infinity'::timestamptz
+        )
+    )
+    SELECT DISTINCT ON (sp.friend_id)
+        sp.friend_id,
+        sp.hero_id,
+        sm.matches_ago
+    FROM dota_match_players AS lp
+    JOIN dota_match_players AS sp ON sp.friend_id = lp.friend_id
+    JOIN session_matches AS sm ON sm.match_id = sp.match_id
+    WHERE lp.match_id = $1
+      AND lp.friend_id <> (SELECT friend_id FROM me)
+      AND sm.matches_ago > 0
+    ORDER BY sp.friend_id, sm.matches_ago;
 """

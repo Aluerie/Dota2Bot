@@ -30,7 +30,7 @@ if TYPE_CHECKING:
     from steam.ext.dota2 import Hero
 
     from core import Dota2Bot
-    from shared.typings import local as schemas
+    from shared.apis.local import TagLiteral
 
     from .models import Friend
 
@@ -121,9 +121,9 @@ class LiveMatch:
         Set once the players and their heroes are known (and the match data is saved).
     """
 
-    def __init__(self, bot: Dota2Bot, tag: schemas.TagLiteral, message: str = "") -> None:
+    def __init__(self, bot: Dota2Bot, tag: TagLiteral, message: str = "") -> None:
         self.bot: Dota2Bot = bot
-        self.tag: schemas.TagLiteral = tag
+        self.tag: TagLiteral = tag
         self.message: str = message
 
         self.id: int | None = None
@@ -212,7 +212,7 @@ class TrackedMatch(LiveMatch, ABC):
     Subclasses implement ``fetch_snapshot`` and call ``start`` at the end of their ``__init__``.
     """
 
-    def __init__(self, bot: Dota2Bot, tag: schemas.TagLiteral) -> None:
+    def __init__(self, bot: Dota2Bot, tag: TagLiteral) -> None:
         super().__init__(bot, tag)
         self._task: asyncio.Task[None] | None = None
 
