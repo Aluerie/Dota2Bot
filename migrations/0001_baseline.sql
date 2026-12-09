@@ -1,24 +1,18 @@
 /* ---------------------------------------------------------------------------------------------------------------------
-Baseline: the `dota2bot` schema as it was on prod on 2026-11-26.
+Baseline: the `dota2bot` schema as it was on prod on 2026-11-26, minus what later migrations dropped from it.
 
-IreBot reads these tables too (`mmrbot`). `dota_accounts.twitch_id` references IreBot's `irenesbot.tokens`,
-so on an empty database IreBot's baseline runs first.
+This file was edited on 2026-12-09, when the bots stopped sharing tables: it no longer creates `dota_constants_items`
+and `dota_notable_players`, or the foreign key from `dota_accounts.twitch_id` to IreBot's `irenesbot.tokens`.
+So an empty database needs nothing but this bot's migrations. 0003 drops those objects on prod
+and records this file's new checksum there.
 --------------------------------------------------------------------------------------------------------------------- */
-
-/* --- Dota constants ----------------------------------------------------------------------------------------------- */
-
-CREATE TABLE dota2bot.dota_constants_items (
-    item_id INTEGER PRIMARY KEY,
-    display_name TEXT NOT NULL
-);
 
 /* --- Dota friends ------------------------------------------------------------------------------------------------- */
 
 CREATE TABLE dota2bot.dota_accounts (
     friend_id BIGINT PRIMARY KEY, -- steam32 ID (friend ID)
     twitch_id TEXT NOT NULL,
-    last_seen TIMESTAMPTZ DEFAULT NOW(),
-    CONSTRAINT fk_twitch_id FOREIGN KEY (twitch_id) REFERENCES irenesbot.tokens (user_id) ON DELETE CASCADE
+    last_seen TIMESTAMPTZ DEFAULT NOW()
 );
 
 CREATE TABLE dota2bot.dota_matches (
@@ -42,8 +36,3 @@ CREATE TABLE dota2bot.dota_match_players (
 );
 
 CREATE INDEX dota_match_players_match_id_idx ON dota2bot.dota_match_players (match_id);
-
-CREATE TABLE dota2bot.dota_notable_players (
-    friend_id BIGINT PRIMARY KEY,
-    nickname TEXT -- Twitch name, pro player tag or nickname
-);

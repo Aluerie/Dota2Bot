@@ -23,12 +23,6 @@ jobs:
       # `shared-bot-utilities` is installed from a checkout next to the bot's folder
       - name: Clone Shared-Bot-Utilities
         run: git clone --depth 1 https://github.com/Aluerie/Shared-Bot-Utilities.git ../Shared-Bot-Utilities
-      - name: Checkout IreBot's migrations
-        uses: actions/checkout@v6
-        with:
-          repository: Aluerie/IrenesBot
-          path: .deps/IreBot
-          sparse-checkout: migrations
       - uses: astral-sh/setup-uv@v6
       - name: Install dependencies
         run: uv sync --locked
@@ -42,7 +36,6 @@ jobs:
         run: uv run pytest
         env:
           SQL_CHECK_POSTGRES: postgresql://postgres:postgres@localhost:5432/postgres
-          IREBOT_MIGRATIONS: .deps/IreBot/migrations
 
   deploy:
     # a broken commit must not reach the server

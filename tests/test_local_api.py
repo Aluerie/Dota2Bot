@@ -127,10 +127,3 @@ class TestStreamerEndpoints:
         response = client.get("/streamer/42/played_with/100")
         assert response.json() == [{"friend_id": 9, "hero_id": 1, "matches_ago": 2}]
         assert pool.calls == [(queries.SELECT_PLAYED_WITH, (100, "42", GAMING_SESSION_GAP))]
-
-    def test_last_game_without_games(self, client: TestClient) -> None:
-        assert client.get("/streamer/42/last_game").status_code == 404
-
-    def test_last_game_needs_the_game_coordinator(self, client: TestClient) -> None:
-        answer_with(client, [{"match_id": 100, "friend_id": 7}])
-        assert client.get("/streamer/42/last_game").status_code == 503

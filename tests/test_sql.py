@@ -20,8 +20,6 @@ from shared import sqlcheck
 
 ROOT = Path(__file__).resolve().parents[1]
 DSN = os.environ.get("SQL_CHECK_POSTGRES")
-# `dota_accounts` references `irenesbot.tokens`; IreBot's migrations come from its checkout next to this one
-IREBOT_MIGRATIONS = Path(os.environ.get("IREBOT_MIGRATIONS", ROOT.parent / "IreBot" / "migrations"))
 
 
 @pytest.mark.skipif(DSN is None, reason="SQL_CHECK_POSTGRES is not set")
@@ -33,7 +31,7 @@ def test_every_query_prepares() -> None:
             DSN,
             queries,
             search_path="dota2bot",
-            migration_dirs=[("irenesbot", IREBOT_MIGRATIONS), ("dota2bot", ROOT / "migrations")],
+            migration_dirs=[("dota2bot", ROOT / "migrations")],
         )
     )
     assert queries, "found no queries, so the search for them is broken"

@@ -23,12 +23,10 @@ __all__ = (
     "INSERT_MATCH",
     "INSERT_MATCH_PLAYER",
     "RESUME_MATCH",
-    "SELECT_LAST_GAME",
     "SELECT_PENDING_MATCH_IDS",
     "SELECT_PLAYED_WITH",
     "SELECT_SESSION_MATCHES",
     "SELECT_STREAMER_ACCOUNT",
-    "SELECT_TWITCH_ACCOUNT_EXISTS",
     "UPDATE_ACCOUNT_LAST_SEEN",
     "UPDATE_HISTORY_ABANDON",
     "UPDATE_MATCH_FAILED",
@@ -38,8 +36,6 @@ __all__ = (
 
 INSERT_ACCOUNT = "INSERT INTO dota_accounts (friend_id, twitch_id) VALUES ($1, $2) ON CONFLICT (friend_id) DO NOTHING;"
 UPDATE_ACCOUNT_LAST_SEEN = "UPDATE dota_accounts SET last_seen = $1 WHERE friend_id = $2;"
-# `dota_accounts.twitch_id` references this table.
-SELECT_TWITCH_ACCOUNT_EXISTS = "SELECT EXISTS (SELECT 1 FROM irenesbot.tokens WHERE user_id = $1);"
 
 INSERT_MATCH = """
     INSERT INTO dota_matches
@@ -127,17 +123,6 @@ SELECT_STREAMER_ACCOUNT = """
 """
 # Their matches go with the next clean up, see `DELETE_MATCHES_BEYOND_KEPT_LIMIT`.
 DELETE_STREAMER_ACCOUNTS = "DELETE FROM dota_accounts WHERE twitch_id = $1 RETURNING friend_id;"
-
-# $2: `MatchState.Live`, so the match is over.
-SELECT_LAST_GAME = """
-    SELECT p.match_id, p.friend_id
-    FROM dota_matches AS m
-    JOIN dota_match_players AS p ON m.match_id = p.match_id
-    JOIN dota_accounts AS a ON a.friend_id = p.friend_id
-    WHERE a.twitch_id = $1 AND m.live > $2
-    ORDER BY m.start_time DESC
-    LIMIT 1;
-"""
 
 # The matches of the current gaming session (no gap longer than $4 between them), the newest first.
 # $2: `MatchState.Live`, so the match is over; $3: only the matches started after it, e.g. the start of the stream.

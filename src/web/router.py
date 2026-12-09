@@ -300,12 +300,6 @@ async def steam_user_convert(argument: str, request: Request) -> local.SteamUser
 async def accept_invite(friend_id: int, twitch_id: str, request: Request) -> local.SteamUser:
     """Allow the bot to accept a friend invite from this Steam user for the next few minutes."""
     bot = get_bot(request)
-    # checked now, otherwise saving the account fails only once the friend is added
-    if not await bot.pool.fetchval(queries.SELECT_TWITCH_ACCOUNT_EXISTS, twitch_id):
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="I don't know such a Twitch account",
-        )
     user = await fetch_user_by_friend_id(bot, friend_id)
     bot.pending_invites[user.id] = PendingInvite(clock.utcnow(), twitch_id)
     return local.SteamUser(id=user.id, name=user.name)
@@ -334,19 +328,6 @@ async def delete_streamer(twitch_id: str, request: Request) -> list[int]:
     if friend_ids:
         log.info("Forgot the Steam accounts {} of the Twitch streamer {}", friend_ids, twitch_id)
     return friend_ids
-
-
-@router.get("/streamer/{twitch_id}/last_game")
-async def last_game(twitch_id: str, request: Request) -> local.LastGame:
-    """Get the streamer's last finished game."""
-    bot = get_bot(request)
-    row = await bot.pool.fetchrow(queries.SELECT_LAST_GAME, twitch_id, MatchState.Live)
-    if row is None:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="No last game found: the bot hasn't recorded any streamer's games",
-        )
-    return local.LastGame(friend_id=row["friend_id"], match=await fetch_minimal_match(bot, row["match_id"]))
 
 
 @router.get("/streamer/{twitch_id}/session_matches")

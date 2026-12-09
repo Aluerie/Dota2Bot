@@ -8,10 +8,11 @@ for a Twitch bot.
 ## How it works
 
 * A streamer registers on the website, which calls `POST /accept_invite/`; then they send a friend invite to the bot,
-  and the bot accepts it only for the next 10 minutes. The Twitch account has to exist in `irenesbot.tokens`.
+  and the bot accepts it only for the next 10 minutes.
   Someone who becomes the bot's friend in any other way is tracked, but has no account row,
   so their matches are removed from the database by the next clean up.
 * Someone who removes the bot from their friend list stops being tracked; their account row stays.
+  `DELETE /streamer/{twitch_id}` removes the account rows; the matches go with the next clean up.
 * Rich Presence updates of the friends are classified into activities: playing, spectating, in the menu, unsupported.
 * Playing and spectating matches are polled until all players and heroes are known. Playing matches are saved into
   the database together with all their players, and the outcome is looked up after the friend leaves the match.
@@ -56,7 +57,7 @@ git clone <repo url>
 # the bot installs `shared-bot-utilities` (code shared with my other bots) from a checkout next to its folder
 git clone https://github.com/Aluerie/Shared-Bot-Utilities.git ../Shared-Bot-Utilities
 cp .env.example .env   # fill in the values
-# run migrations/*.sql in order against your PostgreSQL database, after IreBot's (it needs `irenesbot.tokens`)
+# the bot applies migrations/*.sql to the `dota2bot` schema of DATABASE_URL itself when it starts
 make run
 ```
 
