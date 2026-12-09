@@ -61,11 +61,11 @@ class Dota2Bot(BotBase, dota2.Bot):
     def __init__(
         self,
         session: ClientSession,
-        pool: db.PoolTypedWithAny,
+        pool: db.Pool,
     ) -> None:
         self.started: bool = False
         self.session: ClientSession = session
-        self.pool: db.PoolTypedWithAny = pool
+        self.pool: db.Pool = pool
 
         if platform.system() == "Linux":
             # self.username is used internally by steamio so shouldn't use it here:
