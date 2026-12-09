@@ -11,7 +11,6 @@ import asyncio
 import datetime as dt
 import inspect
 import pprint
-import sys
 import time
 from typing import TYPE_CHECKING, override
 
@@ -44,7 +43,6 @@ __all__ = ("FriendsCog",)
 log = prefixed_logger("👥")
 
 
-GC_READY_TIMEOUT = 11 * 60  # seconds the Game Coordinator gets to get ready before the bot is restarted
 FRIEND_LIST_RETRY_DELAY = 30  # seconds before another attempt to get the bot's friend list
 # Seconds before a friend who isn't playing Dota anymore leaves their match: whenever the bot reconnects,
 # Steam says that everyone is offline and corrects itself right after.
@@ -567,18 +565,8 @@ class FriendsCog(commands.Cog[Dota2Bot]):
 
         Otherwise, such things as Dota 2 Coordinator requests are going to error out.
         Unfortunately, specifically, Dota 2 Coordinator usually takes ~30 seconds to get ready.
-
-        Also a crutch for the infamous Tuesday Steam maintenance problems: when steam crashes the bot never
-        properly reconnects or restarts on its own, so if the Coordinator is not ready in time - exit,
-        and the service (``Restart=always``) starts the bot again, same as ``Dota2Bot.login`` does.
         """
-        try:
-            async with asyncio.timeout(GC_READY_TIMEOUT):
-                await self.bot.wait_until_gc_ready()
-        except TimeoutError:
-            log.critical("🔴 Failed to wait for Dota 2 Game Coordinator to get ready - restarting the bot. 🔴")
-            # `SystemExit` is not an `Exception`, so the task loop lets it through to the event loop
-            sys.exit(1)
+        await self.bot.wait_until_gc_ready()
 
     @double_check_gc_match_history.before_loop
     @remove_way_too_old_matches.before_loop

@@ -6,11 +6,9 @@ from __future__ import annotations
 
 import asyncio
 import platform
-import sys
 from typing import TYPE_CHECKING, Any, NamedTuple, override
 
 import discord
-import steam
 from steam import PersonaState
 from steam.ext import dota2
 
@@ -116,18 +114,8 @@ class Dota2Bot(BotBase, dota2.Bot):
     @override
     async def login(self, *args: Any, **kwargs: Any) -> None:
         await self._before_login()
-        # A potential workaround for steam login issues
-        # https://github.com/Gobot1234/steam.py/issues/446
-        # My service / docker files are set to restart the bot on exits
-        # So it will keep restarting the bot until Steam Issues are resolved.
-        try:
-            await super().login(self._username, self._password)
-        except steam.errors.NoCMsFound:
-            log.critical("🔴 Encountered `steam.errors.NoCMsFound` - restarting. 🔴")
-            sys.exit(1)
-        except steam.errors.LoginError:
-            log.critical("🔴 Encountered `steam.errors.LoginError` - restarting. 🔴")
-            sys.exit(1)
+        # steam.py reconnects on its own, also through Steam's Tuesday maintenance
+        await super().login(self._username, self._password)
 
     @override
     async def on_ready(self) -> None:
