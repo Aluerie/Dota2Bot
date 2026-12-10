@@ -4,7 +4,7 @@
 
 Steam pushes a group's new announcements to the logged-in clients of its members, so this needs the bot account
 to be in the Dota 2 group. Each one is forwarded with Postgres `NOTIFY` on the `dota_news` channel: AluBot listens
-there and owns everything else (timing it against its polls of Steam's web endpoints, posting to Discord).
+there and owns everything else (posting to Discord unless one of its other sources was faster, timing them).
 """
 
 from __future__ import annotations
