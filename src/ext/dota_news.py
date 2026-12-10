@@ -9,6 +9,7 @@ there and owns everything else (posting to Discord unless one of its other sourc
 
 from __future__ import annotations
 
+import asyncio
 import json
 from typing import TYPE_CHECKING
 
@@ -25,6 +26,8 @@ log = prefixed_logger("📰")
 DOTA2_CLAN_ID = 3703047
 """The Dota 2 group's 32-bit id: `clanid` in the events API, `clan_accountid` in its URL."""
 NOTIFY_CHANNEL = "dota_news"
+GROUP_CHECK_SECONDS = 30
+"""How long after `ready` to wait for steam.py to load the account's groups."""
 
 
 class DotaNewsCog(commands.Cog[Dota2Bot]):
@@ -34,18 +37,15 @@ class DotaNewsCog(commands.Cog[Dota2Bot]):
     async def on_ready(self) -> None:
         """Log whether the account is in the Dota 2 group: without it Steam doesn't push its announcements.
 
-        Not `bot.get_clan`: `ready` comes before steam.py has loaded the account's groups, so on a fresh start the
-        group isn't cached yet. `user.clans()` asks the Steam Web API as the logged-in account instead.
+        `ready` comes before steam.py has loaded the account's groups, so the group is looked for for a while.
+        (Not `user.clans()`: its Web API endpoint wants an API key, and steam.py sends its login token instead.)
         """
-        try:
-            clans = await self.bot.user.clans()
-        except Exception as error:  # ruff: ignore[blind-except]  # only a startup diagnostic
-            log.warning("Dota 2 News: couldn't check if the account is in the Dota 2 group: {!r}", error)
-            return
-        if any(clan.id == DOTA2_CLAN_ID for clan in clans):
-            log.info("Dota 2 News: the account is in the Dota 2 group, waiting for announcements")
-        else:
-            log.warning("Dota 2 News: the account isn't in the Dota 2 group, so no announcements will come")
+        for _ in range(GROUP_CHECK_SECONDS):
+            if self.bot.get_clan(DOTA2_CLAN_ID) is not None:
+                log.info("Dota 2 News: the account is in the Dota 2 group, waiting for announcements")
+                return
+            await asyncio.sleep(1)
+        log.warning("Dota 2 News: the account isn't in the Dota 2 group, so no announcements will come")
 
     @commands.Cog.listener()
     async def on_event_create(self, event: steam.Event) -> None:
