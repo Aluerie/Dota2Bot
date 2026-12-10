@@ -103,6 +103,7 @@ class Dota2Bot(BotBase, dota2.Bot):
         await self.load_extension("ext.dm")
         await self.load_extension("ext.friends")
         await self.load_extension("ext.health")
+        await self.load_extension("ext.dota_news")
 
     async def _before_login(self) -> None:
         """Start helping services for steam."""
