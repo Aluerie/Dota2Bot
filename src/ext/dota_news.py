@@ -32,11 +32,20 @@ class DotaNewsCog(commands.Cog[Dota2Bot]):
 
     @commands.Cog.listener()
     async def on_ready(self) -> None:
-        """Log whether the account is in the Dota 2 group: without it Steam doesn't push its announcements."""
-        if self.bot.get_clan(DOTA2_CLAN_ID) is None:
-            log.warning("Dota 2 News: the account isn't in the Dota 2 group, so no announcements will come")
-        else:
+        """Log whether the account is in the Dota 2 group: without it Steam doesn't push its announcements.
+
+        Not `bot.get_clan`: steam.py only caches the groups that have a chat room, and the Dota 2 group has none,
+        so it's never there. `user.clans()` asks the Steam Web API as the logged-in account, so it sees all of them.
+        """
+        try:
+            clans = await self.bot.user.clans()
+        except Exception as error:  # ruff: ignore[blind-except]  # only a startup diagnostic
+            log.warning("Dota 2 News: couldn't check if the account is in the Dota 2 group: {!r}", error)
+            return
+        if any(clan.id == DOTA2_CLAN_ID for clan in clans):
             log.info("Dota 2 News: the account is in the Dota 2 group, waiting for announcements")
+        else:
+            log.warning("Dota 2 News: the account isn't in the Dota 2 group, so no announcements will come")
 
     @commands.Cog.listener()
     async def on_event_create(self, event: steam.Event) -> None:
