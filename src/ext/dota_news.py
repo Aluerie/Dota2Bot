@@ -34,8 +34,8 @@ class DotaNewsCog(commands.Cog[Dota2Bot]):
     async def on_ready(self) -> None:
         """Log whether the account is in the Dota 2 group: without it Steam doesn't push its announcements.
 
-        Not `bot.get_clan`: steam.py only caches the groups that have a chat room, and the Dota 2 group has none,
-        so it's never there. `user.clans()` asks the Steam Web API as the logged-in account, so it sees all of them.
+        Not `bot.get_clan`: `ready` comes before steam.py has loaded the account's groups, so on a fresh start the
+        group isn't cached yet. `user.clans()` asks the Steam Web API as the logged-in account instead.
         """
         try:
             clans = await self.bot.user.clans()
