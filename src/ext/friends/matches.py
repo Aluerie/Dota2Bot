@@ -41,7 +41,6 @@ __all__ = (
     "SpectatingMatch",
     "TrackedMatch",
     "UnsupportedMatch",
-    "UnsupportedMatchError",
     "get_or_create",
 )
 
@@ -54,13 +53,6 @@ POLL_ATTEMPTS = 30  # attempts before giving up on a live match
 BATCH_WINDOW = 0.5  # seconds a live match lookup waits for others to share one Game Coordinator request
 # Steam gives these ids to players with hidden profiles, they can't identify a player in the database.
 ANONYMOUS_ACCOUNT_IDS = frozenset({0, 4294967295})
-
-
-class UnsupportedMatchError(Exception):
-    """Raised by ``fetch_snapshot`` when the match turns out to be one the bot can't inspect, e.g. an event game.
-
-    Unlike other errors, it stops the polling right away. Its message is shown to the users.
-    """
 
 
 def seconds_until_next_poll() -> float:
@@ -125,7 +117,6 @@ class LiveMatch:
         * ``Pending`` - the last friend has left a live match, so the bot is waiting for its outcome.
         * ``Completed`` - the outcome is known. Set by the cog after it has looked the outcome up.
         * ``GaveUp`` - the bot failed to get the match data or the lobby ended before heroes were picked.
-          Also for a tracked match that turned out to be unsupported, its tag is then ``unsupported``.
     ready
         Set once the players and their heroes are known (and the match data is saved).
     """
@@ -240,7 +231,6 @@ class TrackedMatch(LiveMatch, ABC):
         """Fetch the current match data.
 
         Any exception means that the data is not available (yet), the attempt is repeated later.
-        Except for ``UnsupportedMatchError``, which makes the bot give up on the match right away.
         """
 
     async def on_live(self) -> None:
@@ -259,13 +249,6 @@ class TrackedMatch(LiveMatch, ABC):
                 await asyncio.sleep(seconds_until_next_poll())
             try:
                 await self._apply(await self.fetch_snapshot())
-            except UnsupportedMatchError as exc:
-                # the chat commands respond with the message, the same way as for `UnsupportedMatch`
-                self.tag = "unsupported"
-                self.message = str(exc)
-                self.state = MatchState.GaveUp
-                log.info("{!r}: unsupported, {}", self, exc)
-                return
             except Exception:  # ruff: ignore[blind-except] # logged, ruff doesn't recognize loguru's `opt`
                 log.opt(exception=True).debug("{!r}: attempt {}/{} failed", self, attempt + 1, POLL_ATTEMPTS)
                 continue
@@ -336,11 +319,6 @@ class SpectatingMatch(TrackedMatch):
     @override
     async def fetch_snapshot(self) -> MatchSnapshot:
         stats = await self.bot.steam_web.get_real_time_stats(self._server_id64)
-        # Rich Presence doesn't tell event games apart from other spectated matches, so only the match data can.
-        # They are e.g. one team of 4 players.
-        if stats.lobby_type == dota2.LobbyType.EventGameMode or stats.game_mode == dota2.GameMode.Event:
-            msg = "Event games are not supported"
-            raise UnsupportedMatchError(msg)
         return MatchSnapshot(
             id=stats.id,
             lobby_type=stats.lobby_type,
@@ -412,9 +390,7 @@ class PlayingMatch(TrackedMatch):
 
 
 def get_or_create[T: LiveMatch](index: dict[str, T], key: str, factory: Callable[[], T]) -> T:
-    """Get a match from the index, or create it.
-
-    Matches the bot gave up on don't get reused, unless they are unsupported: those would only be given up on again.
+    """Get a match from the index, or create it. Matches the bot gave up on don't get reused.
 
     Parameters
     ----------
@@ -426,6 +402,6 @@ def get_or_create[T: LiveMatch](index: dict[str, T], key: str, factory: Callable
         Creates the match when the index has no usable one. The new match is saved into the index.
     """
     live = index.get(key)
-    if live is None or (live.state == MatchState.GaveUp and live.tag != "unsupported"):
+    if live is None or live.state == MatchState.GaveUp:
         live = index[key] = factory()
     return live

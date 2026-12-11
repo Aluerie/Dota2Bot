@@ -17,9 +17,7 @@ from ext.friends.matches import (
     LiveMatchBatcher,
     MatchSnapshot,
     PlayingMatch,
-    SpectatingMatch,
     TrackedMatch,
-    UnsupportedMatchError,
     get_or_create,
     seconds_until_next_poll,
 )
@@ -31,9 +29,9 @@ if TYPE_CHECKING:
     from collections.abc import AsyncGenerator, Callable
 
 
-def make_match(state: MatchState = MatchState.Starting, tag: str = "playing") -> Any:
-    """Make a stand-in for a live match, only its state and tag matter here."""
-    return SimpleNamespace(state=state, tag=tag)
+def make_match(state: MatchState = MatchState.Starting) -> Any:
+    """Make a stand-in for a live match, only its state matters here."""
+    return SimpleNamespace(state=state)
 
 
 def test_creates_when_missing() -> None:
@@ -55,11 +53,6 @@ def test_replaces_match_that_the_bot_gave_up_on() -> None:
     second = get_or_create(index, "key", make_match)
     assert first is not second
     assert index["key"] is second
-
-
-def test_keeps_unsupported_match_that_the_bot_gave_up_on() -> None:
-    index = {"key": make_match(MatchState.GaveUp, "unsupported")}
-    assert get_or_create(index, "key", make_match) is index["key"]
 
 
 def test_keeps_live_and_pending_matches() -> None:
@@ -282,57 +275,3 @@ def test_polls_wait_for_the_shared_clock() -> None:
     for _ in range(100):
         delay = seconds_until_next_poll()
         assert matches.POLL_INTERVAL / 2 <= delay <= matches.POLL_INTERVAL * 1.5
-
-
-# --- unsupported matches ----------------------------------------------------------------------------------------------
-
-
-class UnpolledSpectatingMatch(SpectatingMatch):
-    """Spectating match that doesn't poll on its own."""
-
-    @override
-    def start(self) -> None:
-        pass
-
-
-def make_spectating_match(lobby_type: dota2.LobbyType, game_mode: dota2.GameMode) -> tuple[SpectatingMatch, list[int]]:
-    """Make a spectating match whose Steam Web API answers with this lobby type and game mode, and its calls."""
-    calls: list[int] = []
-
-    async def get_real_time_stats(server_steam_id: int) -> Any:
-        calls.append(server_steam_id)
-        return SimpleNamespace(id=7, lobby_type=lobby_type, game_mode=game_mode, started_at=clock.utcnow(), players=[])
-
-    bot: Any = SimpleNamespace(steam_web=SimpleNamespace(get_real_time_stats=get_real_time_stats))
-    return UnpolledSpectatingMatch(bot, "[A:1:2:3]"), calls
-
-
-@pytest.mark.parametrize(
-    ("lobby_type", "game_mode"),
-    [
-        (dota2.LobbyType.EventGameMode, dota2.GameMode.Event),
-        (dota2.LobbyType.EventGameMode, dota2.GameMode.AllPick),
-        (dota2.LobbyType.Unranked, dota2.GameMode.Event),
-    ],
-)
-def test_spectated_event_game_is_unsupported(lobby_type: dota2.LobbyType, game_mode: dota2.GameMode) -> None:
-    match, _ = make_spectating_match(lobby_type, game_mode)
-    with pytest.raises(UnsupportedMatchError):
-        asyncio.run(match.fetch_snapshot())
-
-
-def test_spectated_normal_match_is_supported() -> None:
-    match, _ = make_spectating_match(dota2.LobbyType.Ranked, dota2.GameMode.AllPick)
-    assert asyncio.run(match.fetch_snapshot()).id == 7
-
-
-def test_unsupported_match_stops_polling_right_away() -> None:
-    match, calls = make_spectating_match(dota2.LobbyType.EventGameMode, dota2.GameMode.Event)
-    asyncio.run(match._poll())
-    assert calls == [match.server_steam_id]
-    assert (match.tag, match.message, match.state) == (
-        "unsupported",
-        "Event games are not supported",
-        MatchState.GaveUp,
-    )
-    assert not match.ready.is_set()
