@@ -45,7 +45,16 @@ async def start_the_bot() -> None:
     ):
         web_app = MyFastAPI(bot)
         web_app.include_router(router)
-        config = uvicorn.Config(web_app, host=LOCAL_API_HOST, port=LOCAL_API_PORT, log_config=None, access_log=False)
+        # `lifespan="off"`: the app has no startup/shutdown hooks, and uvicorn's lifespan task logged a CancelledError
+        # traceback at every shutdown, as the task group cancels the server
+        config = uvicorn.Config(
+            web_app,
+            host=LOCAL_API_HOST,
+            port=LOCAL_API_PORT,
+            log_config=None,
+            access_log=False,
+            lifespan="off",
+        )
         server = uvicorn.Server(config)
         async with asyncio.TaskGroup() as group:
             group.create_task(bot.login())
