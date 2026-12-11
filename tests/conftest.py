@@ -24,8 +24,9 @@ FAKE_ENV = {
     "STEAM_IRENESBOT_USERNAME": "fake",
     "STEAM_IRENESBOT_PASSWORD": "fake",
     "STEAM_API_KEY": "fake",
-    "WEBHOOK_ERROR": "https://fake.invalid/error",
-    "WEBHOOK_NOTIFICATION": "https://fake.invalid/notification",
+    "WEBHOOK_ERRORS": "https://fake.invalid/errors",
+    "WEBHOOK_NOTIFICATIONS": "https://fake.invalid/notifications",
+    "WEBHOOK_SPAM": "https://fake.invalid/spam",
     "LOCAL_API_KEY": "test-local-api-key",
 }
 # not `setdefault`: a real `.env` or environment must never leak into the tests

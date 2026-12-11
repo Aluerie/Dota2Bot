@@ -83,8 +83,9 @@ class Dota2Bot(BotBase, dota2.Bot):
             self.session,
             test=test,
             dev_ping=dev_ping,
-            error_webhook_url=env.WEBHOOK_ERROR,
-            spam_webhook_url=env.WEBHOOK_NOTIFICATION,
+            error_webhook_url=env.WEBHOOK_ERRORS,
+            spam_webhook_url=env.WEBHOOK_SPAM,
+            notification_webhook_url=env.WEBHOOK_NOTIFICATIONS,
         )
         super(dota2.Bot, self).__init__(command_prefix="!", state=PersonaState.Online)
 
