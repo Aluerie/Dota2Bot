@@ -16,7 +16,7 @@ from config import env
 from shared import fmt, runtime
 from shared.apis.dota2com import Dota2comClient
 from shared.apis.steam_web import SteamWebAPIClient
-from shared.concepts import prefixed_logger
+from shared.concepts import LogNotifier, prefixed_logger
 from shared.concepts.base_bot import BotBase
 
 if TYPE_CHECKING:
@@ -97,6 +97,9 @@ class Dota2Bot(BotBase, dota2.Bot):
         self.friend_index_ready: asyncio.Event = asyncio.Event()
         self.pending_invites: dict[int, PendingInvite] = {}
 
+        self.log_notifier: LogNotifier = LogNotifier(self)
+        """Sends warnings and logged errors to the notifications channel, once `_before_login` starts it."""
+
     async def before_login(self) -> None:
         """Before login."""
         await self.load_extension("ext.dm")
@@ -107,8 +110,14 @@ class Dota2Bot(BotBase, dota2.Bot):
     async def _before_login(self) -> None:
         """Start helping services for steam."""
         if not self.started:
+            self.log_notifier.start()
             await self.before_login()
             self.started = True
+
+    @override
+    async def close(self) -> None:
+        await super().close()
+        await self.log_notifier.stop()  # last, so warnings from closing get sent too; the session is still open
 
     @override
     async def login(self, *args: Any, **kwargs: Any) -> None:
