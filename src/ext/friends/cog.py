@@ -99,6 +99,8 @@ class FriendsCog(commands.Cog[Dota2Bot]):
         self._next_lookup: dict[int, float] = {}
         # (friend id, match id) -> start time of match history entries that can't be saved
         self._unstorable_history: dict[tuple[int, int], dt.datetime] = {}
+        # friends whose match history the Game Coordinator doesn't answer for, so it's reported once, not every hour
+        self._silent_history: set[int] = set()
 
         self.fill_friends.start()
         self.process_pending_matches.start()
@@ -460,9 +462,18 @@ class FriendsCog(commands.Cog[Dota2Bot]):
         """Add recent matches from the friend's match history into the database."""
         try:
             history = await friend.steam.match_history()
+        except TimeoutError:
+            # The Game Coordinator stays silent for some accounts, likely ones with "Expose Public Match Data" off.
+            if friend.steam.id not in self._silent_history:
+                self._silent_history.add(friend.steam.id)
+                log.warning("Game Coordinator doesn't answer for the match history of {!r}", friend)
+            return
         except Exception:
             log.exception("Failed to get match history of {!r}", friend)
             return
+        if friend.steam.id in self._silent_history:
+            self._silent_history.discard(friend.steam.id)
+            log.info("Game Coordinator answers for the match history of {!r} again", friend)
         for entry in history:
             try:
                 await self._store_history_match(entry, friend.steam.id)
