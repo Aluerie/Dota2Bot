@@ -463,10 +463,13 @@ class FriendsCog(commands.Cog[Dota2Bot]):
         try:
             history = await friend.steam.match_history()
         except TimeoutError:
-            # The Game Coordinator stays silent for some accounts, likely ones with "Expose Public Match Data" off.
+            # Valve doesn't show match history to friends of less than 24 hours: the Game Coordinator stays silent.
             if friend.steam.id not in self._silent_history:
                 self._silent_history.add(friend.steam.id)
-                log.warning("Game Coordinator doesn't answer for the match history of {!r}", friend)
+                log.warning(
+                    "Game Coordinator doesn't answer for the match history of {!r} (friends for less than 24 hours?)",
+                    friend,
+                )
             return
         except Exception:
             log.exception("Failed to get match history of {!r}", friend)
