@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 from steam.ext import commands
+from steam.ext.dota2.protobufs.watch import SpectateFriendGameResponseEWatchLiveResult
 
 from core import Dota2Bot
 from utils import const
@@ -45,17 +46,25 @@ class DirectMessageCommandsCog(commands.Cog[Dota2Bot]):
             seen = f"state={user.state!r} app={user.app!r} rich_presence={user.rich_presence!r}"
         await ctx.send(f"Steam sees {friend_id}: {seen}")
 
-        try:
-            response = await self.bot.spectate_friend_game(friend_id)
-        except TimeoutError:
-            await ctx.send("The Game Coordinator didn't answer.")
-            return
-        await ctx.send(f"GC: result={response.watch_live_result!r} server_steamid={response.server_steamid}")
-        if not response.server_steamid:
+        # `live=True` asks for the game without the spectator delay, which needs Dota Plus
+        server_steam_id = 0
+        for live in (False, True):
+            try:
+                response = await self.bot.spectate_friend_game(friend_id, live=live)
+            except TimeoutError:
+                await ctx.send(f"GC live={live}: no answer.")
+                continue
+            try:
+                result = SpectateFriendGameResponseEWatchLiveResult(response.watch_live_result).name
+            except ValueError:
+                result = str(response.watch_live_result)
+            await ctx.send(f"GC live={live}: result={result} server_steamid={response.server_steamid}")
+            server_steam_id = server_steam_id or response.server_steamid
+        if not server_steam_id:
             return
 
         try:
-            stats = await self.bot.steam_web.get_real_time_stats(response.server_steamid)
+            stats = await self.bot.steam_web.get_real_time_stats(server_steam_id)
         except Exception as exc:  # ruff: ignore[blind-except] # a debug command: show whatever went wrong
             await ctx.send(f"GetRealtimeStats failed: {exc!r}")
             return
