@@ -5,7 +5,6 @@
 from __future__ import annotations
 
 import asyncio
-import platform
 from typing import TYPE_CHECKING, Any, NamedTuple, override
 
 import discord
@@ -67,7 +66,9 @@ class Dota2Bot(BotBase, dota2.Bot):
         self.session: ClientSession = session
         self.pool: db.Pool = pool
 
-        if platform.system() == "Linux":
+        # `BOT_ENV=prod`, not "running on Linux": a container at home is Linux too, and logging in to the prod account
+        # from there would kick the VPS bot off Steam
+        if runtime.is_prod():
             # self.username is used internally by steamio so shouldn't use it here:
             test = False
             self._username: str = env.STEAM_IRENESBOT_USERNAME
