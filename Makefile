@@ -20,6 +20,12 @@ run:
 	uv run src/main.py
 
 
+.PHONY: docker
+.SILENT: docker
+docker:  # 🐳 Build and run the bot in Docker at home, against the dev-db (Ctrl+C stops it)
+	docker compose -f compose.yml -f compose.home.yml up --build
+
+
 .PHONY: ruff
 .SILENT: ruff
 ruff:  # Run the Ruff's linter

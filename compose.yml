@@ -1,0 +1,46 @@
+# Dota2Bot as a Docker Compose service, set up for the VPS. At home, add compose.home.yml on top (`make docker`).
+# On the VPS:
+#   docker compose up -d --build --wait     build, start, and wait until the healthcheck says healthy
+#   docker compose ps                       state and health
+#   docker compose logs -f                  follow the logs (also: journalctl CONTAINER_NAME=dota2bot)
+#   docker compose restart / stop / down
+services:
+  dota2bot:
+    build:
+      context: .
+      # Shared-Bot-Utilities, checked out next to this repository; the Dockerfile copies it with `COPY --from=shared`
+      additional_contexts:
+        shared: ../Shared-Bot-Utilities
+    image: dota2bot
+    # a fixed name instead of `dota2bot-dota2bot-1`, for `docker logs dota2bot` and the journal's CONTAINER_NAME
+    container_name: dota2bot
+
+    # Docker starts it again whenever it exits (crash, freeze exit, reboot), except after `docker compose stop`
+    restart: unless-stopped
+    # a tiny init process as PID 1, which passes signals on to the bot and reaps zombie processes
+    init: true
+    # `docker compose stop` sends SIGTERM, then SIGKILL after this long: time to log out of Steam and close the pool
+    stop_grace_period: 30s
+
+    # The host's network, not a private one: the local API stays on the VPS's 127.0.0.1:8000, where IreBot calls it,
+    # and no new Docker networks or firewall rules appear next to the VPN's.
+    network_mode: host
+
+    # Secrets and settings. `environment:` below wins over the same names here.
+    env_file: .env
+    environment:
+      # PostgreSQL through its Unix socket (mounted below), peer authentication as `ubuntu`, so no password.
+      # The user has to be in the URL: the container has no `ubuntu` in /etc/passwd to default to.
+      DATABASE_URL: postgresql://ubuntu@/alubot?host=/var/run/postgresql
+      # tells the bot it's prod (`shared.runtime.is_prod`): the prod Steam account, healthchecks.io pings
+      BOT_ENV: prod
+    # run as the VPS's `ubuntu` user (uid 1001): peer authentication checks the uid that connects to the socket
+    user: "1001:1001"
+    volumes:
+      - /var/run/postgresql:/var/run/postgresql
+
+    # Logs go to the systemd journal, so journalctl, LalaBot's /tail and /grep keep working.
+    logging:
+      driver: journald
+      options:
+        tag: dota2bot
