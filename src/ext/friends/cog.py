@@ -74,6 +74,8 @@ class FriendsCog(commands.Cog[Dota2Bot]):
     * Asking for the game without the spectator delay needs Dota Plus, so the bot doesn't.
     * Rich Presence of friends who appear online is a bonus: a change in it makes the bot check them at once,
       and their lobby gives the average MMR of the match, which nothing else does.
+    * Valve hides friends of the last few hours from the Game Coordinator. Until then the bot finds their match
+      through the lobby in their Rich Presence, so they have to appear online for that time.
     """
 
     def __init__(self) -> None:
@@ -197,6 +199,7 @@ class FriendsCog(commands.Cog[Dota2Bot]):
     async def check_match(self, friend: Friend) -> None:
         """Ask the Game Coordinator which game server the friend is on, and attach them to the match there.
 
+        If it doesn't answer, the lobby in the friend's Rich Presence gives the game server instead.
         An unclear answer changes nothing: the friend is checked again in ``MATCH_CHECK_INTERVAL`` seconds.
 
         Parameters
@@ -211,20 +214,13 @@ class FriendsCog(commands.Cog[Dota2Bot]):
         if friend.is_visibly_outside_dota():
             server_steam_id = 0
         else:
-            try:
-                response = await self.bot.spectate_friend_game(friend.steam.id)
-            except TimeoutError:
-                log.debug("Game Coordinator didn't answer about the match of {!r}", friend)
+            server_steam_id = await self._ask_game_coordinator(friend)
+            if server_steam_id is None:
+                # The Game Coordinator stays silent about friends of the last few hours, but their Rich Presence
+                # names the lobby. A clear "not in a match" is trusted over Rich Presence, which lags behind.
+                server_steam_id = await self._ask_rich_presence(friend)
+            if server_steam_id is None:
                 return
-            match response.watch_live_result:
-                case WatchResult.Success:
-                    # 0 when the friend isn't in a match
-                    server_steam_id = response.server_steamid
-                case WatchResult.ErrorLobbyNotFound:
-                    server_steam_id = 0
-                case result:
-                    log.debug("Game Coordinator can't tell the match of {!r}: {!r}", friend, result)
-                    return
 
         if self.bot.friends_index.get(friend.steam.id) is not friend:
             return  # they were removed from the friends while the request was going
@@ -242,6 +238,49 @@ class FriendsCog(commands.Cog[Dota2Bot]):
         if live.state == MatchState.Pending:
             await self._resume_match(live, friend)
         await self._look_up_average_mmr(friend, live)
+
+    async def _ask_game_coordinator(self, friend: Friend) -> int | None:
+        """Get the game server of the friend's match from the Game Coordinator.
+
+        It works for friends who appear offline too, but it doesn't answer about friends of the last few hours.
+
+        Returns
+        -------
+        int | None
+            Steam id64 of the game server, ``0`` when the friend isn't in a match, ``None`` when it's unclear.
+        """
+        try:
+            response = await self.bot.spectate_friend_game(friend.steam.id)
+        except TimeoutError:
+            log.debug("Game Coordinator didn't answer about the match of {!r}", friend)
+            return None
+        match response.watch_live_result:
+            case WatchResult.Success:
+                return response.server_steamid  # 0 when the friend isn't in a match
+            case WatchResult.ErrorLobbyNotFound:
+                return 0
+            case result:
+                log.debug("Game Coordinator can't tell the match of {!r}: {!r}", friend, result)
+                return None
+
+    async def _ask_rich_presence(self, friend: Friend) -> int | None:
+        """Get the game server of the lobby that the friend's Rich Presence names, from the broadcast list.
+
+        Only friends who appear online have Rich Presence.
+
+        Returns
+        -------
+        int | None
+            Steam id64 of the game server, ``None`` when there is no lobby or it isn't in the broadcast list (yet).
+        """
+        lobby_id = friend.rich_presence.lobby_id
+        if lobby_id is None:
+            return None
+        try:
+            lobby = await self.bot.live_match(lobby_id)
+        except dota2.MatchNotFound, TimeoutError:
+            return None
+        return lobby.server_steam_id or None
 
     async def _look_up_average_mmr(self, friend: Friend, live: LiveMatch) -> None:
         """Get the average MMR of the match from its lobby, which the friend's Rich Presence names.
