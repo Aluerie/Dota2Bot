@@ -12,7 +12,7 @@ from steam import PersonaState
 from steam.ext import dota2
 
 from config import env
-from shared import fmt, runtime
+from shared import cache, fmt, runtime
 from shared.apis.dota2com import Dota2comClient
 from shared.apis.steam_web import SteamWebAPIClient
 from shared.concepts import LogNotifier, prefixed_logger
@@ -26,6 +26,9 @@ if TYPE_CHECKING:
 
 
 log = prefixed_logger("🤖")
+
+PROFILE_CARD_TTL = 10 * 60
+"""Seconds a profile card is reused: ranks and lifetime games change once per match at most."""
 
 
 __all__ = ("Dota2Bot",)
@@ -78,6 +81,24 @@ class Dota2Bot(BotBase, dota2.Bot):
 
         self.log_notifier: LogNotifier = LogNotifier(self)
         """Sends warnings and logged errors to #bots, once `_before_login` starts it."""
+
+    async def fetch_profile_card(self, account_id: int) -> dota2.ProfileCard:
+        """Fetch the account's Dota 2 profile card, reusing the one fetched in the last `PROFILE_CARD_TTL` seconds.
+
+        Calls for the same account share one Game Coordinator request while it's going, e.g. a live match and
+        ``!mmr`` at once. A failed request isn't reused.
+
+        Parameters
+        ----------
+        account_id
+            Steam account id (friend id) of the player.
+        """
+        # shielded: cancelling one caller (e.g. a live match the bot gives up on) mustn't cancel it for the others
+        return await asyncio.shield(self._fetch_profile_card(account_id))
+
+    @cache.cache(PROFILE_CARD_TTL, cache.Strategy.timed)
+    async def _fetch_profile_card(self, account_id: int) -> dota2.ProfileCard:
+        return await self.create_partial_user(account_id).dota2_profile_card()
 
     async def before_login(self) -> None:
         """Before login."""

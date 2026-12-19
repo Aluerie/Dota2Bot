@@ -274,7 +274,7 @@ async def profile_card(friend_id: int, request: Request) -> local.ProfileCard:
     bot = get_bot(request)
     require_gc_ready(bot)
     with gc_timeout():
-        card = await bot.create_partial_user(friend_id).dota2_profile_card()
+        card = await bot.fetch_profile_card(friend_id)
     return local.ProfileCard(rank_display_name=rank_display_name(card))
 
 

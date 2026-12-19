@@ -181,7 +181,7 @@ class Player:
         hero
             Hero the player has selected so far.
         """
-        profile_card = await bot.create_partial_user(account_id).dota2_profile_card()
+        profile_card = await bot.fetch_profile_card(account_id)
         return cls(
             id=account_id,
             player_slot=player_slot,
