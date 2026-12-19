@@ -86,7 +86,6 @@ class Dota2Bot(BotBase, dota2.Bot):
             dev_ping=dev_ping,
             error_webhook_url=env.WEBHOOK_ERRORS,
             spam_webhook_url=env.WEBHOOK_SPAM,
-            notification_webhook_url=env.WEBHOOK_NOTIFICATIONS,
         )
         super(dota2.Bot, self).__init__(command_prefix="!", state=PersonaState.Online)
 
@@ -99,7 +98,7 @@ class Dota2Bot(BotBase, dota2.Bot):
         self.pending_invites: dict[int, PendingInvite] = {}
 
         self.log_notifier: LogNotifier = LogNotifier(self)
-        """Sends warnings and logged errors to the notifications channel, once `_before_login` starts it."""
+        """Sends warnings and logged errors to the errors channel, once `_before_login` starts it."""
 
     async def before_login(self) -> None:
         """Before login."""

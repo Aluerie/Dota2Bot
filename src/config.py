@@ -28,7 +28,6 @@ class Env(EnvConfig):
     STEAM_IRENESBOT_PASSWORD: str
     STEAM_API_KEY: str
     WEBHOOK_ERRORS: str
-    WEBHOOK_NOTIFICATIONS: str
     WEBHOOK_SPAM: str
     LOCAL_API_KEY: str
     HEALTHCHECK_URL: str = ""
