@@ -1,4 +1,4 @@
-# Dota2Bot as a Docker Compose service, set up for the VPS. At home, add compose.home.yml on top (`make docker`).
+# Dota2Bot as a Docker Compose service, set up for the VPS. In dev, add compose.dev.yml on top (`make docker`).
 # On the VPS:
 #   docker compose up -d --build --wait     build, start, and wait until the healthcheck says healthy
 #   docker compose ps                       state and health

@@ -87,11 +87,11 @@ class HealthCog(commands.Cog[Dota2Bot]):
 
     def __init__(self) -> None:
         super().__init__()
-        # only prod (`BOT_ENV=prod`) pings, so a bot running at home doesn't keep the check green
+        # only prod (`BOT_ENV=prod`) pings, so a bot running in dev doesn't keep the check green
         if env.HEALTHCHECK_URL and runtime.is_prod():
             self.healthcheck.add_exception_type(aiohttp.ClientError, TimeoutError)
             self.healthcheck.start()
-        # only prod restarts itself: at home I'd rather see the stuck state than have the bot quit on me
+        # only prod restarts itself: in dev I'd rather see the stuck state than have the bot quit on me
         self.gc_watchdog_state: GCWatchdog = GCWatchdog()
         if runtime.is_prod():
             self.gc_watchdog.start()

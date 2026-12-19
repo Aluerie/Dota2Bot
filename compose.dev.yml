@@ -1,9 +1,9 @@
-# Changes to compose.yml for running the container at home (Docker Desktop): `make docker`, which runs
-#   docker compose -f compose.yml -f compose.home.yml up --build
+# Changes to compose.yml for running the container in dev (Docker Desktop): `make docker`, which runs
+#   docker compose -f compose.yml -f compose.dev.yml up --build
 # `!reset` drops the VPS-only settings instead of merging with them.
 services:
   dota2bot:
-    # no BOT_ENV=prod (so the test Steam account), and DATABASE_URL comes from .env: the home dev-db on localhost:5433,
+    # no BOT_ENV=prod (so the test Steam account), and DATABASE_URL comes from .env: the dev-db on localhost:5433,
     # which the host network reaches (Docker Desktop: Settings > Resources > Network > Enable host networking)
     environment: !reset {}
     # the image's own non-root user; no PostgreSQL socket to mount

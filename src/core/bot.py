@@ -49,7 +49,7 @@ class Dota2Bot(BotBase, dota2.Bot):
         self.session: ClientSession = session
         self.pool: db.Pool = pool
 
-        # `BOT_ENV=prod`, not "running on Linux": a container at home is Linux too, and logging in to the prod account
+        # `BOT_ENV=prod`, not "running on Linux": a container in dev is Linux too, and logging in to the prod account
         # from there would kick the VPS bot off Steam
         if runtime.is_prod():
             # self.username is used internally by steamio so shouldn't use it here:

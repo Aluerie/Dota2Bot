@@ -22,8 +22,8 @@ run:
 
 .PHONY: docker
 .SILENT: docker
-docker:  # 🐳 Build and run the bot in Docker at home, against the dev-db (Ctrl+C stops it)
-	docker compose -f compose.yml -f compose.home.yml up --build
+docker:  # 🐳 Build and run the bot in Docker on the dev machine, against the dev-db (Ctrl+C stops it)
+	docker compose -f compose.yml -f compose.dev.yml up --build
 
 
 .PHONY: ruff
