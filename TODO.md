@@ -1,3 +1,9 @@
+# 📝 TODO
+
+## 🧊 Really really low priority
+
+- [ ] SourceTV fallback for live matches: when `spectate_friend_game` finds nothing, look for the friend's account id in the GC's public game list (`top_live_matches()`, already in the steam.py fork). Only notable or high-MMR games are listed there, and my friends rarely play those, so it would hardly ever help. Idea from dotabod (`packages/steam/src/source-tv-games.ts`).
+
 ## 🎡 TASKS FOR ALL MY BOTS (ALUBOT IREBOT LALABOT DOTA2BOT SHARED)
 
 - [ ] Better logging
