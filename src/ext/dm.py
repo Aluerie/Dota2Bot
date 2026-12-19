@@ -60,6 +60,32 @@ def resolve_name(query: str, names: dict[str, list[int]]) -> tuple[str | None, l
     return None, suggestions
 
 
+class SpectateReport:
+    """What ``!spectate`` found out about one friend, grouped by where it comes from.
+
+    Steam chat shows plain text, so the section titles are marked with a symbol rather than Markdown.
+    """
+
+    def __init__(self, friend_id: int) -> None:
+        self.friend_id = friend_id
+        self.sections: list[tuple[str, list[str]]] = []
+        self.footer: str | None = None
+
+    def section(self, title: str) -> list[str]:
+        """Start a section and return its list of lines to fill."""
+        lines: list[str] = []
+        self.sections.append((title, lines))
+        return lines
+
+    def text(self) -> str:
+        """The whole report as one chat message."""
+        blocks = [f"\N{LEFT-POINTING MAGNIFYING GLASS} Friend {self.friend_id}"]
+        blocks += ["\n".join([f"\N{BLACK SQUARE} {title}", *lines]) for title, lines in self.sections]
+        if self.footer is not None:
+            blocks.append(self.footer)
+        return "\n\n".join(blocks)
+
+
 class DirectMessageCommandsCog(commands.Cog[Dota2Bot]):
     """Commands that work in the bot's direct messages."""
 
@@ -120,58 +146,79 @@ class DirectMessageCommandsCog(commands.Cog[Dota2Bot]):
             await self._spectate(ctx, friend_id)
 
     async def _spectate(self, ctx: commands.Context[Dota2Bot], friend_id: int) -> None:
+        """Send one message for the friend, with a section for every source the bot asks."""
+        report = SpectateReport(friend_id)
+        try:
+            await self._fill_spectate_report(report, friend_id)
+        finally:
+            await ctx.send(report.text())
+
+    async def _fill_spectate_report(self, report: SpectateReport, friend_id: int) -> None:
         user = self.bot.get_user(friend_id)
+        steam = report.section("Steam \N{EM DASH} the bot's friend cache")
+        rich_presence = report.section("Rich Presence")
         if user is None:
-            seen = "not in the bot's cache"
+            steam.append("not in the bot's cache")
+            rich_presence.append("unknown, the friend isn't in the cache")
         else:
-            seen = f"state={user.state!r} app={user.app!r} rich_presence={user.rich_presence!r}"
-        await ctx.send(f"Steam sees {friend_id}: {seen}")
+            steam += [f"state: {user.state!r}", f"app: {user.app!r}"]
+            if user.rich_presence is not None:
+                rich_presence += [f"{key}: {value}" for key, value in user.rich_presence.items()]
+            else:
+                rich_presence.append("none")
 
         # `live=False`: the game without the spectator delay needs Dota Plus, it's always `ErrorNoPlus`
+        gc = report.section("Game Coordinator \N{EM DASH} SpectateFriendGame")
         server_steam_id = 0
         try:
             response = await self.bot.spectate_friend_game(friend_id)
         except TimeoutError:
-            await ctx.send("GC: no answer.")
+            gc.append("no answer")
         else:
             try:
                 result = WatchResult(response.watch_live_result).name
             except ValueError:
                 result = str(response.watch_live_result)
-            await ctx.send(f"GC: result={result} server_steamid={response.server_steamid}")
+            gc += [f"result: {result}", f"server_steamid: {response.server_steamid}"]
             server_steam_id = response.server_steamid
 
         if not server_steam_id and user is not None:
             # the same fallback as the friends cog, for friends of the last few hours that the GC ignores
+            lobby_gc = report.section("Game Coordinator \N{EM DASH} FindTopSourceTVGames, the lobby from Rich Presence")
             lobby_id = RichPresence.from_steam(user.rich_presence).lobby_id
             if lobby_id is None:
-                await ctx.send("Rich Presence: no lobby.")
+                lobby_gc.append("no lobby in Rich Presence")
             else:
+                lobby_gc.append(f"lobby_id: {lobby_id}")
                 try:
                     lobby = await self.bot.live_match(lobby_id)
                 except dota2.MatchNotFound:
-                    await ctx.send(f"Rich Presence: lobby {lobby_id} isn't in the broadcast list.")
+                    lobby_gc.append("not in the broadcast list")
                 except TimeoutError:
-                    await ctx.send(f"Rich Presence: lobby {lobby_id}, the GC didn't answer the broadcast lookup.")
+                    lobby_gc.append("no answer")
                 else:
                     server_steam_id = lobby.server_steam_id
-                    await ctx.send(
-                        f"Rich Presence: lobby {lobby_id} server_steamid={server_steam_id} "
-                        f"average_mmr={lobby.average_mmr}"
-                    )
+                    lobby_gc += [f"server_steamid: {server_steam_id}", f"average_mmr: {lobby.average_mmr}"]
+
         if not server_steam_id:
+            report.footer = "No game server, so nothing to ask the Steam Web API."
             return
 
+        stats_section = report.section(f"Steam Web API \N{EM DASH} GetRealtimeStats({server_steam_id})")
         try:
             stats = await self.bot.steam_web.get_real_time_stats(server_steam_id)
         except Exception as exc:  # ruff: ignore[blind-except] # a debug command: show whatever went wrong
-            await ctx.send(f"GetRealtimeStats failed: {exc!r}")
+            stats_section.append(f"failed: {exc!r}")
             return
-        players = ", ".join(f"{player.id} {player.hero.name}" for player in stats.players)
-        await ctx.send(
-            f"Match {stats.id} {stats.lobby_type.name} {stats.game_mode.name} "
-            f"radiant {stats.radiant_score} - dire {stats.dire_score} \N{BULLET} {players or 'no players yet'}"
-        )
+        stats_section += [
+            f"match_id: {stats.id}",
+            f"lobby_type: {stats.lobby_type.name}, game_mode: {stats.game_mode.name}",
+            f"score: radiant {stats.radiant_score} - dire {stats.dire_score}",
+        ]
+        if stats.players:
+            stats_section += [f"\N{BULLET} {player.id} {player.hero.name}" for player in stats.players]
+        else:
+            stats_section.append("no players yet")
 
 
 async def setup(bot: Dota2Bot) -> None:
