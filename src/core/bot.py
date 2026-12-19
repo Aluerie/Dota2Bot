@@ -110,6 +110,7 @@ class Dota2Bot(BotBase, dota2.Bot):
         await self.wait_until_gc_ready()
         log.info("Dota 2 Game Coordinator: Ready")
         runtime.notify_ready()
+        await self.announce_ready()
 
     @override
     async def on_error(self, event: str, error: Exception, *args: Any, **kwargs: Any) -> None:
