@@ -160,6 +160,7 @@ SELECT_SESSION_MATCHES = """
             m.outcome,
             p.player_slot,
             p.abandon,
+            p.hero_id,
             LAG(m.start_time) OVER (ORDER BY m.start_time DESC) - m.start_time AS gap_to_newer
         FROM dota_matches AS m
         JOIN dota_match_players AS p ON p.match_id = m.match_id
@@ -168,7 +169,7 @@ SELECT_SESSION_MATCHES = """
           AND m.live > $2
           AND ($3::timestamptz IS NULL OR m.start_time > $3)
     )
-    SELECT friend_id, start_time, lobby_type, game_mode, outcome, player_slot, abandon
+    SELECT friend_id, start_time, lobby_type, game_mode, outcome, player_slot, abandon, hero_id
     FROM matches
     WHERE start_time > COALESCE(
         (SELECT MAX(start_time) FROM matches WHERE gap_to_newer > $4),

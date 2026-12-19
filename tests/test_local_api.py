@@ -115,6 +115,7 @@ class TestStreamerEndpoints:
             "outcome": None,
             "player_slot": 128,
             "abandon": None,
+            "hero_id": 1,
         }
         pool = answer_with(client, [row])
         response = client.get("/streamer/42/session_matches", params={"since": "2026-12-08T20:00:00+00:00"})
