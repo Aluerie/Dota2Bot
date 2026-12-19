@@ -16,10 +16,8 @@ from steam.ext import dota2
 from steam.gateway import ConnectionClosed
 
 from config import env
-from core import PendingInvite
-from ext.friends import queries
+from ext.friends import links, queries
 from ext.friends.models import rank_display_name
-from shared import clock
 from shared.apis import local
 from shared.apis.local import MatchState
 from shared.concepts import prefixed_logger
@@ -298,12 +296,12 @@ async def steam_user_convert(argument: str, request: Request) -> local.SteamUser
 
 
 @router.post(path="/accept_invite/")
-async def accept_invite(friend_id: int, twitch_id: str, request: Request) -> local.SteamUser:
-    """Allow the bot to accept a friend invite from this Steam user for the next few minutes."""
+async def accept_invite(friend_id: int, twitch_id: str, request: Request) -> local.LinkRequest:
+    """Link the Steam account to the Twitch channel, once its owner proves it's theirs (``ext.friends.links``)."""
     bot = get_bot(request)
     user = await fetch_user_by_friend_id(bot, friend_id)
-    bot.pending_invites[user.id] = PendingInvite(clock.utcnow(), twitch_id)
-    return local.SteamUser(id=user.id, name=user.name)
+    status = await links.request(bot, user, twitch_id)
+    return local.LinkRequest(id=user.id, name=user.name, status=status)
 
 
 @router.get("/streamer/{twitch_id}")

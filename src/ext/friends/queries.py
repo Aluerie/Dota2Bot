@@ -13,16 +13,19 @@ friends. The friends are the rows whose ``friend_id`` is also in ``dota_accounts
 from __future__ import annotations
 
 __all__ = (
+    "COMPLETE_PENDING_LINK",
     "DELETE_ABANDONED_PENDING_MATCHES",
+    "DELETE_EXPIRED_PENDING_LINKS",
     "DELETE_MATCHES_BEYOND_KEPT_LIMIT",
     "DELETE_STALE_LIVE_MATCHES",
     "DELETE_STREAMER_ACCOUNTS",
-    "INSERT_ACCOUNT",
     "INSERT_HISTORY_MATCH",
     "INSERT_HISTORY_PLAYER",
     "INSERT_MATCH",
     "INSERT_MATCH_PLAYER",
     "RESUME_MATCH",
+    "SELECT_ACCOUNT_TWITCH_ID",
+    "SELECT_PENDING_LINK",
     "SELECT_PENDING_MATCH_IDS",
     "SELECT_PLAYED_WITH",
     "SELECT_SESSION_MATCHES",
@@ -32,10 +35,31 @@ __all__ = (
     "UPDATE_MATCH_FAILED",
     "UPDATE_MATCH_OUTCOME",
     "UPDATE_MATCH_STATE",
+    "UPSERT_PENDING_LINK",
 )
 
-INSERT_ACCOUNT = "INSERT INTO dota_accounts (friend_id, twitch_id) VALUES ($1, $2) ON CONFLICT (friend_id) DO NOTHING;"
 UPDATE_ACCOUNT_LAST_SEEN = "UPDATE dota_accounts SET last_seen = $1 WHERE friend_id = $2;"
+SELECT_ACCOUNT_TWITCH_ID = "SELECT twitch_id FROM dota_accounts WHERE friend_id = $1;"
+
+# --- pending links: Steam accounts waiting for their owner to prove they're theirs (`ext.friends.links`) ---
+
+UPSERT_PENDING_LINK = """
+    INSERT INTO dota_pending_links (friend_id, twitch_id, created_at) VALUES ($1, $2, $3)
+    ON CONFLICT (friend_id) DO UPDATE SET twitch_id = EXCLUDED.twitch_id, created_at = EXCLUDED.created_at;
+"""
+SELECT_PENDING_LINK = "SELECT twitch_id FROM dota_pending_links WHERE friend_id = $1 AND created_at > $2;"
+# The owner has proven the account is theirs: link it, also over an older link to another channel, and make it the
+# streamer's current account. Returns the Twitch id, or no rows if there was no pending link that's still valid.
+COMPLETE_PENDING_LINK = """
+    WITH link AS (
+        DELETE FROM dota_pending_links WHERE friend_id = $1 AND created_at > $2 RETURNING friend_id, twitch_id
+    )
+    INSERT INTO dota_accounts (friend_id, twitch_id, last_seen)
+    SELECT friend_id, twitch_id, $3 FROM link
+    ON CONFLICT (friend_id) DO UPDATE SET twitch_id = EXCLUDED.twitch_id, last_seen = EXCLUDED.last_seen
+    RETURNING twitch_id;
+"""
+DELETE_EXPIRED_PENDING_LINKS = "DELETE FROM dota_pending_links WHERE created_at <= $1;"
 
 INSERT_MATCH = """
     INSERT INTO dota_matches

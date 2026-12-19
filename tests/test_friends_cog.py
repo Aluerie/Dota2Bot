@@ -5,22 +5,19 @@
 from __future__ import annotations
 
 import asyncio
-import datetime as dt
 from types import SimpleNamespace
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING, Any, cast, override
 
 import pytest
 import steam
 from steam.ext import dota2
 from steam.ext.dota2.protobufs.watch import SpectateFriendGameResponseEWatchLiveResult as WatchResult
 
-from core import PendingInvite
 from ext.friends import queries
 from ext.friends.cog import FriendsCog
 from ext.friends.matches import LiveMatch
 from ext.friends.models import Friend, Player
 from ext.friends.presence import RichPresence, Status
-from shared import clock
 from shared.apis.local import MatchState
 
 if TYPE_CHECKING:
@@ -31,8 +28,9 @@ OTHER_SERVER = 90300007912076291
 
 
 class FakePool:
-    def __init__(self, *, broken: bool = False) -> None:
+    def __init__(self, *, broken: bool = False, value: Any = None) -> None:
         self.broken = broken
+        self.value = value  # what `fetchval_as` answers
         self.executed: list[tuple[str, tuple[Any, ...]]] = []
 
     async def execute(self, query: str, *args: Any) -> str:
@@ -45,6 +43,12 @@ class FakePool:
         if self.broken:
             raise ConnectionError
         return []
+
+    async def fetchval_as(self, _tp: type, query: str, *args: Any) -> Any:
+        if self.broken:
+            raise ConnectionError
+        self.executed.append((query, args))
+        return self.value
 
     def queries(self) -> list[str]:
         return [query for query, _ in self.executed]
@@ -74,7 +78,6 @@ def make_cog(pool: FakePool, *, spectate: Callable[..., Any] | None = None) -> F
     cog.bot = SimpleNamespace(  # ty: ignore[invalid-assignment]
         pool=pool,
         friends_index={},
-        pending_invites={},
         friend_index_ready=asyncio.Event(),
         is_gc_ready=lambda: True,
         spectate_friend_game=spectate or answer(),
@@ -457,12 +460,81 @@ class TestLoopsSurviveDatabaseErrors:
         asyncio.run(cog.process_pending_matches.coro(cog))
         assert "Failed to get the outcome of the match 7" in caplog.text
 
-    def test_clean_up_still_forgets_old_invites(self, caplog: pytest.LogCaptureFixture) -> None:
+    def test_clean_up(self, caplog: pytest.LogCaptureFixture) -> None:
         cog = make_cog(FakePool(broken=True))
-        cog.bot.pending_invites[1] = PendingInvite(clock.utcnow() - dt.timedelta(hours=1), "42")
         asyncio.run(cog.remove_way_too_old_matches.coro(cog))
         assert "Failed to remove old matches from the database" in caplog.text
-        assert cog.bot.pending_invites == {}
+        assert "Failed to remove expired pending links" in caplog.text
+
+
+class FakeInvite(steam.UserInvite):
+    """A friend request that remembers being accepted (without `__slots__`, so it has a `__dict__`)."""
+
+    accepted: bool
+
+    @override
+    async def accept(self) -> None:
+        self.accepted = True
+
+
+class TestLinking:
+    @staticmethod
+    def invite(relationship: steam.FriendRelationship = steam.FriendRelationship.RequestRecipient) -> FakeInvite:
+        invite = object.__new__(FakeInvite)
+        invite.author = SimpleNamespace(id=1)  # ty: ignore[invalid-assignment]
+        invite.relationship = relationship
+        invite.accepted = False
+        return invite
+
+    def test_awaited_friend_request(self) -> None:
+        pool = FakePool(value="42")
+        invite = self.invite()
+        asyncio.run(make_cog(pool).on_invite(invite))
+        assert invite.accepted
+        assert pool.queries() == [queries.SELECT_PENDING_LINK]
+
+    def test_unexpected_friend_request(self) -> None:
+        invite = self.invite()
+        asyncio.run(make_cog(FakePool()).on_invite(invite))
+        assert not invite.accepted
+
+    def test_own_friend_request_is_ignored(self) -> None:
+        pool = FakePool(value="42")
+        invite = self.invite(steam.FriendRelationship.RequestInitiator)
+        asyncio.run(make_cog(pool).on_invite(invite))
+        assert not invite.accepted
+        assert pool.queries() == []
+
+    @staticmethod
+    def message(author_id: int = 1) -> tuple[Any, list[str]]:
+        sent: list[str] = []
+
+        async def send(content: str) -> None:
+            sent.append(content)
+
+        message = object.__new__(steam.UserMessage)
+        message.author = SimpleNamespace(id=author_id)  # ty: ignore[invalid-assignment]
+        message.channel = SimpleNamespace(send=send)  # ty: ignore[invalid-assignment]
+        return message, sent
+
+    @pytest.mark.parametrize(("linked", "replies"), [("42", 1), (None, 0)])
+    def test_message_from_a_friend(self, linked: str | None, replies: int) -> None:
+        pool = FakePool(value=linked)
+        cog = make_cog(pool)
+        cog.bot.user = SimpleNamespace(id=999)  # ty: ignore[invalid-assignment]
+        message, sent = self.message()
+        asyncio.run(cog.on_message(message))
+        assert pool.queries() == [queries.COMPLETE_PENDING_LINK]
+        assert len(sent) == replies
+
+    def test_own_message_is_ignored(self) -> None:
+        pool = FakePool(value="42")
+        cog = make_cog(pool)
+        message, sent = self.message()
+        cog.bot.user = message.author
+        asyncio.run(cog.on_message(message))
+        assert pool.queries() == []
+        assert sent == []
 
 
 class TestUserUpdates:

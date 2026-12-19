@@ -22,7 +22,7 @@ from shared import clock
 from shared.apis.local import MatchState
 from shared.concepts import prefixed_logger, tasks
 
-from . import queries
+from . import links, queries
 from .matches import LiveMatch, forget, get_or_create
 from .models import Friend
 from .presence import RichPresence
@@ -45,7 +45,6 @@ LOOKUP_RETRY_MAX = 5 * 60
 MATCH_HISTORY_MAX_AGE = dt.timedelta(hours=48)
 LIVE_MATCH_MAX_AGE = dt.timedelta(hours=8)
 MATCHES_KEPT_PER_FRIEND = 20
-PENDING_INVITE_TTL = dt.timedelta(minutes=10)
 
 
 def match_signal(friend: Friend) -> tuple[bool, int | None, str | None]:
@@ -505,10 +504,10 @@ class FriendsCog(commands.Cog[Dota2Bot]):
         for key in [key for key, live in self.matches.items() if live.started_at < cut_off]:
             del self.matches[key]
 
-        # invites that were never used would stay in memory forever otherwise
-        invite_cut_off = clock.utcnow() - PENDING_INVITE_TTL
-        for friend_id in [fid for fid, invite in self.bot.pending_invites.items() if invite.sent_at < invite_cut_off]:
-            del self.bot.pending_invites[friend_id]
+        try:
+            await links.remove_expired(self.bot.pool)
+        except Exception:
+            log.exception("Failed to remove expired pending links")
 
     async def _remove_old_database_matches(self) -> None:
         """Delete the matches that are not worth keeping in the database anymore."""
@@ -551,7 +550,9 @@ class FriendsCog(commands.Cog[Dota2Bot]):
 
     @commands.Cog.listener()
     async def on_invite(self, invite: steam.Invite) -> None:
-        """Accept user invites that the bot has asked for recently, decline non-user invites, ignore the rest.
+        """Accept friend requests from accounts waiting to be linked, decline non-user invites, ignore the rest.
+
+        An ignored friend request stays in Steam: ``links.request`` accepts it if the streamer asks for the link later.
 
         Parameters
         ----------
@@ -565,8 +566,9 @@ class FriendsCog(commands.Cog[Dota2Bot]):
                 await method()
             return
 
-        pending = self.bot.pending_invites.get(invite.author.id)
-        if pending is not None and clock.utcnow() - pending.sent_at < PENDING_INVITE_TTL:
+        if invite.relationship != steam.FriendRelationship.RequestRecipient:
+            return  # the bot's own outgoing request
+        if await links.waiting_twitch_id(self.bot.pool, invite.author.id) is not None:
             await invite.accept()
 
     @commands.Cog.listener()
@@ -581,7 +583,7 @@ class FriendsCog(commands.Cog[Dota2Bot]):
 
     @commands.Cog.listener()
     async def on_friend_add(self, steam_friend: steam.Friend) -> None:
-        """Save the new friend's account, index them and sync their match history.
+        """Link the new friend's account to the Twitch channel waiting for it, index them and sync their match history.
 
         Parameters
         ----------
@@ -589,21 +591,36 @@ class FriendsCog(commands.Cog[Dota2Bot]):
             The user who has just become the bot's friend.
         """
         log.info("Added friend {!r}", steam_friend)
-        pending = self.bot.pending_invites.pop(steam_friend.id, None)
-        if pending is None:
-            # ``twitch_id`` is NOT NULL, so there is no account to save for someone the website doesn't know.
-            # The friend is still tracked, but their recorded matches get removed by the next database clean up.
-            log.warning("Friend {!r} was added without a pending invite, not saving the account.", steam_friend)
+        try:
+            twitch_id = await links.complete(self.bot.pool, steam_friend.id)
+        except Exception:
+            # the friend is still worth tracking
+            log.exception("Failed to link the account of friend {!r}", steam_friend)
         else:
-            try:
-                await self.bot.pool.execute(queries.INSERT_ACCOUNT, steam_friend.id, pending.twitch_id)
-            except Exception:
-                # the friend is still worth tracking
-                log.exception("Failed to save the account of friend {!r}", steam_friend)
+            if twitch_id is None:
+                # ``twitch_id`` is NOT NULL, so there is no account to save for someone no streamer asked for.
+                # The friend is still tracked, but their recorded matches get removed by the next database clean up.
+                log.warning("Friend {!r} was added without a pending link, not saving the account.", steam_friend)
 
         friend = self._index_friend(steam_friend)
         await self.bot.wait_until_gc_ready()
         await self._sync_history(friend)
+
+    @commands.Cog.listener()
+    async def on_message(self, message: steam.Message) -> None:
+        """Link a friend's account to the Twitch channel waiting for it, once they message the bot.
+
+        That's how friends prove the account is theirs: they can't send the bot another friend request.
+
+        Parameters
+        ----------
+        message
+            Any message the bot sees.
+        """
+        if not isinstance(message, steam.UserMessage) or message.author == self.bot.user:
+            return
+        if await links.complete(self.bot.pool, message.author.id) is not None:
+            await message.channel.send("Linked your Steam account to your Twitch channel. You're all set!")
 
     @commands.Cog.listener()
     async def on_friend_remove(self, steam_friend: steam.Friend) -> None:

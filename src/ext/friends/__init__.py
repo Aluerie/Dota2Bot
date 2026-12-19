@@ -9,6 +9,7 @@ The extension is split into
 * ``presence`` - parsing Rich Presence for the status text and the party;
 * ``models`` - friends and players;
 * ``matches`` - collecting the data of live matches;
+* ``links`` - linking Steam accounts to Twitch channels (``!steam-invite``);
 * ``queries`` - all the SQL;
 * ``cog`` - the component which glues everything together.
 """

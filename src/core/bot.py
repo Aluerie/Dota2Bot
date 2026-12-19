@@ -5,7 +5,7 @@
 from __future__ import annotations
 
 import asyncio
-from typing import TYPE_CHECKING, Any, NamedTuple, override
+from typing import TYPE_CHECKING, Any, override
 
 import discord
 from steam import PersonaState
@@ -19,8 +19,6 @@ from shared.concepts import LogNotifier, prefixed_logger
 from shared.concepts.base_bot import BotBase
 
 if TYPE_CHECKING:
-    import datetime as dt
-
     from aiohttp import ClientSession
 
     from ext.friends.models import Friend
@@ -30,25 +28,7 @@ if TYPE_CHECKING:
 log = prefixed_logger("🤖")
 
 
-__all__ = (
-    "Dota2Bot",
-    "PendingInvite",
-)
-
-
-class PendingInvite(NamedTuple):
-    """A Steam user the bot is going to accept a friend invite from.
-
-    Attributes
-    ----------
-    sent_at
-        When the website has allowed the bot to accept the invite.
-    twitch_id
-        Twitch account that is going to be linked to the Steam account.
-    """
-
-    sent_at: dt.datetime
-    twitch_id: str
+__all__ = ("Dota2Bot",)
 
 
 class Dota2Bot(BotBase, dota2.Bot):
@@ -95,7 +75,6 @@ class Dota2Bot(BotBase, dota2.Bot):
         # Attributes needed for `ext.friends`
         self.friends_index: dict[int, Friend] = {}  # DO NOT CONFUSE IT WITH steamIO's self.friends
         self.friend_index_ready: asyncio.Event = asyncio.Event()
-        self.pending_invites: dict[int, PendingInvite] = {}
 
         self.log_notifier: LogNotifier = LogNotifier(self)
         """Sends warnings and logged errors to #bots, once `_before_login` starts it."""
