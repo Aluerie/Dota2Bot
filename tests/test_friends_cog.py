@@ -108,6 +108,7 @@ def make_friend(
     friend.rich_presence = RichPresence.from_steam(None)
     friend.live_match = None
     friend.check_lock = asyncio.Lock()
+    friend.lookup = None
     if cog is not None:
         cog.bot.friends_index[friend_id] = friend
     return friend
@@ -300,6 +301,33 @@ class TestCheckMatch:
 
         assert friend.live_match is None
         assert cog.matches == {}
+
+
+class TestLookupLog:
+    def test_logs_when_the_source_changes(self, caplog: pytest.LogCaptureFixture) -> None:
+        async def silent(_: int) -> Any:
+            raise TimeoutError
+
+        cog = make_cog(FakePool(), spectate=silent)
+        friend = make_friend(cog)
+
+        asyncio.run(cog.check_match(friend))
+        asyncio.run(cog.check_match(friend))
+
+        lines = [r.getMessage() for r in caplog.records if "Match of" in r.getMessage()]
+        # appearing offline, so no Rich Presence: logged once, not on every check
+        lookup = "unknown, no lobby in Rich Presence (the Game Coordinator didn't answer)"
+        assert len(lines) == 1
+        assert lines[0].endswith(f"Match of {friend!r}: {lookup}")
+
+    def test_first_check_outside_a_match_is_quiet(self, caplog: pytest.LogCaptureFixture) -> None:
+        cog = make_cog(FakePool(), spectate=answer(0))
+        friend = make_friend(cog)
+
+        asyncio.run(cog.check_match(friend))
+
+        assert "Match of" not in caplog.text
+        assert friend.lookup == "not in a match, says the Game Coordinator"
 
 
 class TestCheckMatchesLoop:

@@ -64,6 +64,8 @@ class Friend:
     check_lock
         Held while the bot checks the friend's match, so the regular check and the one Rich Presence asks for
         don't run at the same time.
+    lookup
+        How the last check went, e.g. which source found the match. Logged when it changes.
     """
 
     def __init__(self, user: dota2.User) -> None:
@@ -72,6 +74,7 @@ class Friend:
         self.rich_presence: RichPresence = RichPresence.from_steam(user.rich_presence)
         self.live_match: LiveMatch | None = None
         self.check_lock: asyncio.Lock = asyncio.Lock()
+        self.lookup: str | None = None
 
     @override
     def __repr__(self) -> str:

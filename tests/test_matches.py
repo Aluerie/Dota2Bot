@@ -17,6 +17,7 @@ from ext.friends.matches import LiveMatch, MatchSnapshot, forget, get_or_create
 from ext.friends.models import Player
 from shared import clock
 from shared.apis.local import MatchState
+from shared.apis.steam_web import GameState
 
 if TYPE_CHECKING:
     from collections.abc import AsyncGenerator, Callable
@@ -120,13 +121,16 @@ def make_bot(pool: FakePool | None = None) -> Any:
     return SimpleNamespace(pool=pool or FakePool(), friends_index={FRIEND_ID: friend()})
 
 
-def make_snapshot(players: list[tuple[int, Any]], *, match_id: int | None = 7) -> MatchSnapshot:
+def make_snapshot(
+    players: list[tuple[int, Any]], *, match_id: int | None = 7, game_state: GameState = GameState.GameInProgress
+) -> MatchSnapshot:
     return MatchSnapshot(
         id=match_id,
         lobby_type=dota2.LobbyType.Ranked,
         game_mode=dota2.GameMode.AllPick,
         started_at=clock.utcnow(),
         players=players,
+        game_state=game_state,
     )
 
 
@@ -197,19 +201,23 @@ class TestApplySnapshot:
 @pytest.mark.usefixtures("profile_cards")
 class TestPoll:
     def test_players_are_shown_before_their_heroes(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        """The way a match looked from the start: no teams, then players without heroes, then the heroes."""
+        """The way a match looked from the start: no teams, players without heroes, the picks, a swap, the game."""
         monkeypatch.setattr(matches, "POLL_INTERVAL", 0)
         match = LiveMatch(make_bot(), SERVER)
-        seen: list[tuple[MatchState, list[int]]] = []
+        seen: list[tuple[MatchState, list[tuple[int, Any]]]] = []
+        none, axe, lina = dota2.Hero.NONE, dota2.Hero.Axe, dota2.Hero.Lina
+        draft = GameState.HeroSelection
         snapshots = iter([
             KeyError("teams"),
-            make_snapshot([(10, dota2.Hero.NONE), (20, dota2.Hero.NONE)], match_id=None),
-            make_snapshot([(10, dota2.Hero.NONE), (20, dota2.Hero.NONE)]),
-            make_snapshot([(10, dota2.Hero.Axe), (20, dota2.Hero.Lina)]),
+            make_snapshot([(10, none), (20, none)], match_id=None, game_state=draft),
+            make_snapshot([(10, axe), (20, none)], game_state=draft),
+            make_snapshot([(10, axe), (20, lina)], game_state=GameState.StrategyTime),
+            # the players swapped their heroes during the strategy time
+            make_snapshot([(10, lina), (20, axe)], game_state=GameState.PreGame),
         ])
 
         async def fetch_snapshot() -> MatchSnapshot:
-            seen.append((match.state, [p.id for p in match.players.values()]))
+            seen.append((match.state, [(p.id, p.hero) for p in match.players.values()]))
             snapshot = next(snapshots)
             if isinstance(snapshot, Exception):
                 raise snapshot
@@ -221,11 +229,26 @@ class TestPoll:
         assert seen == [
             (MatchState.Starting, []),
             (MatchState.Starting, []),
-            (MatchState.Starting, [10, 20]),
-            (MatchState.Starting, [10, 20]),
+            (MatchState.Starting, [(10, none), (20, none)]),
+            (MatchState.Starting, [(10, axe), (20, none)]),
+            (MatchState.Starting, [(10, axe), (20, lina)]),
         ]
         assert match.state == MatchState.Live
+        assert [(p.id, p.hero) for p in match.players.values()] == [(10, lina), (20, axe)]
         assert match.recorded
+
+    def test_known_heroes_go_live_without_the_game_state(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setattr(matches, "POLL_INTERVAL", 0)
+        monkeypatch.setattr(matches, "POLL_ATTEMPTS", 3)
+        match = LiveMatch(make_bot(), SERVER)
+
+        async def fetch_snapshot() -> MatchSnapshot:
+            return make_snapshot([(10, dota2.Hero.Axe)], game_state=GameState.Init)
+
+        match.fetch_snapshot = fetch_snapshot  # ty: ignore[invalid-assignment]
+        asyncio.run(match._poll())
+
+        assert match.state == MatchState.Live
 
     def test_gives_up(self, monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.setattr(matches, "POLL_INTERVAL", 0)
@@ -249,6 +272,7 @@ def test_fetch_snapshot_has_no_match_id_until_the_server_has_one() -> None:
             game_mode=dota2.GameMode.Turbo,
             started_at=clock.utcnow(),
             players=[SimpleNamespace(id=10, hero=dota2.Hero.NONE)],
+            game_state=GameState.HeroSelection,
         )
 
     bot: Any = SimpleNamespace(steam_web=SimpleNamespace(get_real_time_stats=get_real_time_stats))

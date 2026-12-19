@@ -222,15 +222,17 @@ class FriendsCog(commands.Cog[Dota2Bot]):
 
     async def _check_match(self, friend: Friend) -> None:
         if friend.is_visibly_outside_dota():
-            server_steam_id = 0
+            server_steam_id, lookup = 0, "not in Dota"
         else:
-            server_steam_id = await self._ask_game_coordinator(friend)
+            server_steam_id, lookup = await self._ask_game_coordinator(friend)
             if server_steam_id is None:
                 # The Game Coordinator stays silent about friends of the last few hours, but their Rich Presence
                 # names the lobby. A clear "not in a match" is trusted over Rich Presence, which lags behind.
-                server_steam_id = await self._ask_rich_presence(friend)
-            if server_steam_id is None:
-                return
+                server_steam_id, presence = await self._ask_rich_presence(friend)
+                lookup = f"{presence} ({lookup})"
+        self._log_lookup(friend, lookup, in_match=server_steam_id != 0)
+        if server_steam_id is None:
+            return
 
         if self.bot.friends_index.get(friend.steam.id) is not friend:
             return  # they were removed from the friends while the request was going
@@ -249,49 +251,63 @@ class FriendsCog(commands.Cog[Dota2Bot]):
             await self._resume_match(live, friend)
         await self._look_up_average_mmr(friend, live)
 
-    async def _ask_game_coordinator(self, friend: Friend) -> int | None:
+    def _log_lookup(self, friend: Friend, lookup: str, *, in_match: bool) -> None:
+        """Log how the bot finds the friend's match whenever it changes, e.g. the Game Coordinator goes silent.
+
+        Not on the first check of a friend who is clearly not in a match: that would be a line per friend on every
+        start. ``in_match`` is true for an unclear answer too.
+        """
+        previous, friend.lookup = friend.lookup, lookup
+        if lookup != previous and (previous is not None or in_match):
+            log.info("Match of {!r}: {}", friend, lookup)
+
+    async def _ask_game_coordinator(self, friend: Friend) -> tuple[int | None, str]:
         """Get the game server of the friend's match from the Game Coordinator.
 
         It works for friends who appear offline too, but it doesn't answer about friends of the last few hours.
 
         Returns
         -------
-        int | None
-            Steam id64 of the game server, ``0`` when the friend isn't in a match, ``None`` when it's unclear.
+        tuple[int | None, str]
+            Steam id64 of the game server, ``0`` when the friend isn't in a match, ``None`` when it's unclear;
+            and how the Game Coordinator answered, for the log.
         """
         try:
             response = await self.bot.spectate_friend_game(friend.steam.id)
         except TimeoutError, ConnectionClosed:
             # `ConnectionClosed`: Steam dropped the connection while waiting, e.g. on the bot's shutdown
-            log.debug("Game Coordinator didn't answer about the match of {!r}", friend)
-            return None
+            return None, "the Game Coordinator didn't answer"
         match response.watch_live_result:
-            case WatchResult.Success:
-                return response.server_steamid  # 0 when the friend isn't in a match
-            case WatchResult.ErrorLobbyNotFound:
-                return 0
+            case WatchResult.Success if response.server_steamid:
+                return response.server_steamid, "found by the Game Coordinator"
+            case WatchResult.Success | WatchResult.ErrorLobbyNotFound:
+                return 0, "not in a match, says the Game Coordinator"
             case result:
-                log.debug("Game Coordinator can't tell the match of {!r}: {!r}", friend, result)
-                return None
+                return None, f"the Game Coordinator answered {WatchResult(result).name}"
 
-    async def _ask_rich_presence(self, friend: Friend) -> int | None:
+    async def _ask_rich_presence(self, friend: Friend) -> tuple[int | None, str]:
         """Get the game server of the lobby that the friend's Rich Presence names, from the broadcast list.
 
         Only friends who appear online have Rich Presence.
 
         Returns
         -------
-        int | None
-            Steam id64 of the game server, ``None`` when there is no lobby or it isn't in the broadcast list (yet).
+        tuple[int | None, str]
+            Steam id64 of the game server, ``None`` when there is no lobby or it isn't in the broadcast list (yet);
+            and what came of it, for the log.
         """
         lobby_id = friend.rich_presence.lobby_id
         if lobby_id is None:
-            return None
+            return None, "unknown, no lobby in Rich Presence"
         try:
             lobby = await self.bot.live_match(lobby_id)
-        except dota2.MatchNotFound, TimeoutError:
-            return None
-        return lobby.server_steam_id or None
+        except dota2.MatchNotFound:
+            return None, f"unknown, lobby {lobby_id} from Rich Presence isn't in the broadcast list"
+        except TimeoutError:
+            return None, f"unknown, no answer about lobby {lobby_id} from Rich Presence"
+        if not lobby.server_steam_id:
+            return None, f"unknown, lobby {lobby_id} from Rich Presence has no game server"
+        return lobby.server_steam_id, f"found through lobby {lobby_id} from Rich Presence"
 
     async def _look_up_average_mmr(self, friend: Friend, live: LiveMatch) -> None:
         """Get the average MMR of the match from its lobby, which the friend's Rich Presence names.
@@ -347,7 +363,13 @@ class FriendsCog(commands.Cog[Dota2Bot]):
 
         if live.state == MatchState.Starting:
             # The friends left before the heroes were known, e.g. the lobby terminated during the draft.
-            log.info("{!r}: abandoned, the last friend {!r} left before the match data was complete", live, friend)
+            log.info(
+                "{!r}: abandoned, the last friend {!r} left before the match data was complete ({} players, {})",
+                live,
+                friend,
+                len(live.players),
+                "no error" if live.last_error is None else f"last error: {live.last_error}",
+            )
             live.cancel()
             forget(self.matches, live)
         elif live.state == MatchState.Live and live.recorded:

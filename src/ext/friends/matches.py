@@ -15,6 +15,7 @@ from steam.ext import dota2
 
 from shared import clock
 from shared.apis.local import MatchState
+from shared.apis.steam_web import GameState
 from shared.concepts import prefixed_logger
 
 from . import queries
@@ -43,7 +44,8 @@ log = prefixed_logger("🎮")
 
 POLL_INTERVAL = 10  # seconds between attempts to get live match data
 # Attempts before giving up on a live match. The Game Coordinator shows the match from the moment it's accepted,
-# but the heroes come only after the draft and the 2 minutes of broadcast delay, so this is about 10 minutes.
+# but the heroes are final only after the draft, the strategy time and the 2 minutes of broadcast delay,
+# so this is about 10 minutes.
 POLL_ATTEMPTS = 60
 # Steam gives these ids to players with hidden profiles, they can't identify a player in the database.
 ANONYMOUS_ACCOUNT_IDS = frozenset({0, 4294967295})
@@ -65,6 +67,8 @@ class MatchSnapshot:
         When the match has started.
     players
         ``(account id, hero)`` pairs in player slot order. The hero is not truthy until it's picked.
+    game_state
+        Phase of the match: the players can swap or repick heroes until the strategy time is over.
     """
 
     id: int | None
@@ -72,14 +76,16 @@ class MatchSnapshot:
     game_mode: dota2.GameMode
     started_at: dt.datetime
     players: list[tuple[int, Hero]]
+    game_state: GameState | int = GameState.Init
 
 
 class LiveMatch:
     """A match on a game server that one or more friends are in, playing or spectating.
 
     The Game Coordinator tells the game server of a friend's match, and the Steam Web API tells what's going on there.
-    The data is polled until the players and their heroes are known. The players are shown as soon as they're known,
-    so chat commands about them work during the draft already.
+    The data is polled until the players and their final heroes are known. The players and the heroes picked so far
+    are shown as soon as they're known, so chat commands about them work during the draft already.
+    The heroes are final once the strategy time is over: players can swap or repick until then.
 
     Attributes
     ----------
@@ -100,6 +106,10 @@ class LiveMatch:
         Average MMR of the match, if known. Only the lobby lookup knows it, which needs a friend's Rich Presence.
     average_mmr_lookups
         How many lobby lookups for the average MMR were made, they stop at some point.
+    game_state
+        Phase of the match, as of the last poll.
+    last_error
+        Why the last poll failed, ``None`` if it didn't. Logged when the bot gives up on the match.
     """
 
     def __init__(self, bot: Dota2Bot, server_steam_id: int) -> None:
@@ -118,6 +128,9 @@ class LiveMatch:
         self.recorded: bool = False
         self.average_mmr: int | None = None
         self.average_mmr_lookups: int = 0
+        self.game_state: GameState | int = GameState.Init
+        self.last_error: str | None = None
+        self._progress: tuple[int, int, GameState | int] | None = None
         self._task: asyncio.Task[None] | None = None
 
     @override
@@ -184,9 +197,11 @@ class LiveMatch:
             game_mode=stats.game_mode,
             started_at=stats.started_at,
             players=[(player.id, player.hero) for player in stats.players],
+            game_state=stats.game_state,
         )
 
-    def _is_complete(self) -> bool:
+    def _heroes_known(self) -> bool:
+        """Whether the match id, the players and a hero for each of them are known, final or not."""
         return (
             self.id is not None
             and bool(self.game_mode)
@@ -194,25 +209,50 @@ class LiveMatch:
             and all(bool(p.hero) for p in self.players.values())
         )
 
+    def _is_complete(self) -> bool:
+        return self._heroes_known() and isinstance(self.game_state, GameState) and self.game_state.heroes_are_final
+
+    def _log_progress(self) -> None:
+        """Log the steps of the data collection: the players are known, the heroes get picked, the phase changes."""
+        picked = sum(bool(p.hero) for p in self.players.values())
+        # the number of heroes only counts once all are picked: a line per pick would be too much
+        progress = (len(self.players), picked if picked == len(self.players) else 0, self.game_state)
+        if progress == self._progress:
+            return
+        self._progress = progress
+        state = self.game_state.name if isinstance(self.game_state, GameState) else self.game_state
+        log.info("{!r}: {} players, {} heroes picked, game state {}", self, len(self.players), picked, state)
+
+    async def _go_live(self) -> None:
+        self.state = MatchState.Live
+        try:
+            await self.on_live()
+        except Exception:
+            log.exception("{!r}: on_live failed", self)
+        log.info("{!r} is live with {} players", self, len(self.players))
+
     async def _poll(self) -> None:
         for attempt in range(POLL_ATTEMPTS):
             if attempt:
                 await asyncio.sleep(POLL_INTERVAL)
             try:
                 await self._apply(await self.fetch_snapshot())
-            except Exception:  # ruff: ignore[blind-except] # logged, ruff doesn't recognize loguru's `opt`
+            except Exception as error:  # ruff: ignore[blind-except] # logged, ruff doesn't recognize loguru's `opt`
+                self.last_error = f"{type(error).__name__}: {error}"
                 log.opt(exception=True).debug("{!r}: attempt {}/{} failed", self, attempt + 1, POLL_ATTEMPTS)
                 continue
+            self.last_error = None
+            self._log_progress()
             if self._is_complete():
-                self.state = MatchState.Live
-                try:
-                    await self.on_live()
-                except Exception:
-                    log.exception("{!r}: on_live failed", self)
-                log.info("{!r} is live with {} players", self, len(self.players))
+                await self._go_live()
                 return
 
-        log.warning("{!r}: gave up getting the match data after {} attempts", self, POLL_ATTEMPTS)
+        if self._heroes_known():
+            # e.g. a game mode that doesn't report its phase: the heroes are likely final by now
+            log.warning("{!r}: the heroes are known, but not final after {} attempts", self, POLL_ATTEMPTS)
+            await self._go_live()
+            return
+        log.warning("{!r}: gave up on the match data after {} attempts: {}", self, POLL_ATTEMPTS, self.last_error)
         self.state = MatchState.GaveUp
 
     async def _apply(self, snapshot: MatchSnapshot) -> None:
@@ -220,6 +260,7 @@ class LiveMatch:
         self.lobby_type = snapshot.lobby_type
         self.game_mode = snapshot.game_mode
         self.started_at = snapshot.started_at
+        self.game_state = snapshot.game_state
 
         # Heroes get picked over time, so known players only get their hero refreshed.
         # Only the new players need their profile cards fetched, and hidden profiles have none to fetch.
