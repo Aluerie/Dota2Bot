@@ -68,8 +68,9 @@ jobs:
               flock 9
               if [ -d ../Shared-Bot-Utilities ]; then git -C ../Shared-Bot-Utilities pull --ff-only
               else git clone https://github.com/Aluerie/Shared-Bot-Utilities.git ../Shared-Bot-Utilities; fi
-              # `--pull`: a newer `python:3.15-slim` (security updates) if there is one, not the copy cached on the VPS
-              docker compose build --pull
+              # `--pull`: a newer `python:3.15-slim` (security updates) if there is one, not the copy cached on the VPS;
+              # GIT_COMMIT: the image's revision label, for LalaBot's /versions
+              GIT_COMMIT=$(git rev-parse HEAD) docker compose build --pull
             ) 9>../Shared-Bot-Utilities.lock
             # recreates the container only when the image or compose.yml changed, then waits until it's healthy:
             # a bot that crashes or never gets ready fails the deploy

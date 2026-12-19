@@ -68,3 +68,9 @@ HEALTHCHECK --interval=30s --timeout=5s --start-period=300s --start-interval=5s 
     CMD test $(( $(date +%s) - $(stat -c %Y /tmp/healthy) )) -lt 60
 
 CMD ["python", "src/main.py"]
+
+# The commit the image was built from, for LalaBot's /versions (compose passes `git rev-parse HEAD`).
+# Last, so a new commit only changes this metadata, not a layer. Every commit makes a new image, so the deploy
+# restarts the bot on every push, docs-only ones too, the way the systemd deploy did.
+ARG GIT_COMMIT=unknown
+LABEL org.opencontainers.image.revision=$GIT_COMMIT
