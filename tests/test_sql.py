@@ -20,6 +20,12 @@ from shared import sqlcheck
 
 ROOT = Path(__file__).resolve().parents[1]
 DSN = os.environ.get("SQL_CHECK_POSTGRES")
+# The columns of IreBot's table that `ext.dm` reads, IreBot's migrations own the real one.
+# A change to them there doesn't fail this test: keep the stub in step with IreBot's `irenesbot.tokens`.
+IREBOT_TABLES = """
+    CREATE SCHEMA irenesbot;
+    CREATE TABLE irenesbot.tokens (user_id TEXT PRIMARY KEY, display_name TEXT);
+"""
 
 
 @pytest.mark.skipif(DSN is None, reason="SQL_CHECK_POSTGRES is not set")
@@ -32,6 +38,7 @@ def test_every_query_prepares() -> None:
             queries,
             search_path="dota2bot",
             migration_dirs=[("dota2bot", ROOT / "migrations")],
+            setup_sql=[IREBOT_TABLES],
         )
     )
     assert queries, "found no queries, so the search for them is broken"
