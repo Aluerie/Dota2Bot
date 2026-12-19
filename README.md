@@ -51,7 +51,7 @@ The interactive docs are at `http://127.0.0.1:8000/docs` while the bot runs.
 
 The bot logs with [loguru](https://github.com/Delgan/loguru) (messages use `{}` placeholders, not `%s`).
 The libraries' standard `logging` records are routed into loguru too, see `shared.concepts.logs`.
-Logs go to the console, which is the systemd journal on the VPS (`journalctl -u dota2bot`). Set `LOG_LEVEL=DEBUG` in `.env` to see the debug logs
+Logs go to the console, which Docker sends to the systemd journal on the VPS (`journalctl -t dota2bot`). Set `LOG_LEVEL=DEBUG` in `.env` to see the debug logs
 (any loguru level works, e.g. `TRACE`).
 The API doesn't log every request, but it does log the ones rejected for a wrong `X-API-Key`.
 
@@ -80,5 +80,7 @@ make update   # upgrade the dependencies
 
 ## 🚀 Deployment
 
-Pushes to `main` run `.github/workflows/deploy_service.yml`, which pulls the code on the server and restarts
-the `dota2bot` systemd service (see `dota2bot.service`).
+On the VPS the bot runs in Docker, set up by `compose.yml` (built from the `Dockerfile` on the VPS itself).
+Pushes to `main` run `.github/workflows/deploy_service.yml`, which pulls the code on the server, rebuilds the image
+and recreates the `dota2bot` container, waiting until its healthcheck passes.
+In dev, `make docker` runs the same image against the dev database (see `compose.dev.yml`).

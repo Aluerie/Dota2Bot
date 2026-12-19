@@ -38,8 +38,11 @@ services:
     user: "1001:1001"
     volumes:
       - /var/run/postgresql:/var/run/postgresql
+      # the repository's history, read-only, for the commit in the "is up" post to #spam (`shared.gh`, pygit2);
+      # .dockerignore keeps .git out of the image
+      - ./.git:/app/Dota2Bot/.git:ro
 
-    # Logs go to the systemd journal, so journalctl, LalaBot's /tail and /grep keep working.
+    # Logs go to the systemd journal: `journalctl -t dota2bot` (the tag is its SYSLOG_IDENTIFIER).
     logging:
       driver: journald
       options:

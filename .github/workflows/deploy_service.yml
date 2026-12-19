@@ -42,28 +42,30 @@ jobs:
     needs: check
     runs-on: ubuntu-latest
     steps:
-      - name: Restarting the bot
+      - name: Rebuilding and restarting the container
         uses: appleboy/ssh-action@0ff4204d59e8e51228ff73bce53f80d53301dee2 # v1.2.5
         with:
           host: ${{ secrets.HOST }}
           username: ${{ secrets.USERNAME }}
           port: ${{ secrets.PORT }}
           key: ${{ secrets.SSH_PRIVATE_KEY }}
+          # a cold build on the VPS takes a few minutes, and `--wait` up to 7 more (the healthcheck's start period)
+          command_timeout: 20m
           script: |
             set -e
             cd ./Dota2Bot
             git pull --ff-only
-            # `git pull` keeps the folder of the removed `src/shared` submodule, and `python src/main.py` would import
-            # that stale copy instead of the installed package
-            rm -rf src/shared
-            # `shared-bot-utilities` is installed from a checkout next to the bots, which all their deploys keep current
-            # the other bots' deploys update this checkout too: take turns, or two concurrent `git pull`s fail to lock its refs
+            # the image copies `shared-bot-utilities` from a checkout next to the bots, which all their deploys keep current.
+            # The other bots' deploys update this checkout too: take turns, so no `git pull` changes it mid-build
+            # and two concurrent `git pull`s don't fail to lock its refs.
             (
               flock 9
               if [ -d ../Shared-Bot-Utilities ]; then git -C ../Shared-Bot-Utilities pull --ff-only
               else git clone https://github.com/Aluerie/Shared-Bot-Utilities.git ../Shared-Bot-Utilities; fi
+              docker compose build
             ) 9>../Shared-Bot-Utilities.lock
-            ~/.local/bin/uv sync --locked --no-dev
-            # the unit file is a symlink to the repo's dota2bot.service, so this picks up any changes to it
-            sudo systemctl daemon-reload
-            sudo systemctl restart dota2bot.service
+            # recreates the container only when the image or compose.yml changed, then waits until it's healthy:
+            # a bot that crashes or never gets ready fails the deploy
+            docker compose up -d --wait --wait-timeout 420
+            # the image the new one replaced, now untagged
+            docker image prune -f
