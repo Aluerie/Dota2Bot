@@ -14,7 +14,7 @@ import datetime as dt
 from typing import TYPE_CHECKING
 
 from shared import clock
-from shared.apis.local import LinkStatus
+from shared.apis.dota2bot import LinkStatus
 from shared.concepts import prefixed_logger
 
 from . import queries

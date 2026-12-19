@@ -26,7 +26,7 @@ FAKE_ENV = {
     "STEAM_API_KEY": "fake",
     "WEBHOOK_ERRORS": "https://fake.invalid/errors",
     "WEBHOOK_SPAM": "https://fake.invalid/spam",
-    "LOCAL_API_KEY": "test-local-api-key",
+    "DOTA2BOT_API_KEY": "test-api-key",
 }
 # not `setdefault`: a real `.env` or environment must never leak into the tests
 os.environ.update(FAKE_ENV)

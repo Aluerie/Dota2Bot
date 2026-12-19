@@ -1,8 +1,8 @@
 # Copyright (C) 2020-present, Irene Adler 💜 (@Aluerie).
 # Licensed under MPL-2.0, see the LICENSE file for details.
-"""Tests for the local API server: the API key check and the streamer endpoints.
+"""Tests for the API server: the API key check and the streamer endpoints.
 
-The client (``shared.apis.local.LocalAPI``) is tested in the ``shared`` repo.
+The client (``shared.apis.dota2bot.Dota2BotAPI``) is tested in the ``shared`` repo.
 """
 
 from __future__ import annotations
@@ -16,7 +16,7 @@ from fastapi.testclient import TestClient
 
 from config import env
 from ext.friends import queries
-from shared.apis.local import MatchState
+from shared.apis.dota2bot import MatchState
 from web.router import GAMING_SESSION_GAP, router
 
 KEY_HEADER = "X-API-Key"
@@ -71,11 +71,11 @@ class TestServerSide:
 
     def test_right_key_gets_through(self, client: TestClient) -> None:
         # 503 comes from the route itself, so the key check let the request through
-        response = client.get("/profile_card/1", headers={KEY_HEADER: env.LOCAL_API_KEY})
+        response = client.get("/profile_card/1", headers={KEY_HEADER: env.DOTA2BOT_API_KEY})
         assert response.status_code == 503
 
     def test_accept_invite_is_post_only(self, client: TestClient) -> None:
-        headers = {KEY_HEADER: env.LOCAL_API_KEY}
+        headers = {KEY_HEADER: env.DOTA2BOT_API_KEY}
         params = {"friend_id": 1, "twitch_id": "2"}
         assert client.get("/accept_invite/", params=params, headers=headers).status_code == 405
 
@@ -87,7 +87,7 @@ class TestStreamerEndpoints:
     @pytest.fixture
     def client(self, client: TestClient) -> TestClient:
         """The module's client, with the right API key in every request."""
-        client.headers[KEY_HEADER] = env.LOCAL_API_KEY
+        client.headers[KEY_HEADER] = env.DOTA2BOT_API_KEY
         return client
 
     def test_unknown_streamer(self, client: TestClient) -> None:

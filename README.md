@@ -30,19 +30,19 @@ for a Twitch bot.
 
 | Path | What is there |
 |---|---|
-| `src/main.py` | Entry point: runs the bot and the local API together |
+| `src/main.py` | Entry point: runs the bot and its API together |
 | `src/core/` | The bot class |
 | `src/web/` | FastAPI app and routes (`127.0.0.1:8000`) |
 | `src/ext/friends/` | Live matches, match history, Rich Presence (`matches`, `models`, `presence`, `queries`, `cog`) |
 | `migrations/` | Database schema, applied in order |
 
-## 🔌 Local API
+## 🔌 API
 
 The API listens on `127.0.0.1:8000` only, and every request has to carry the shared secret in the `X-API-Key` header.
-Put the same `LOCAL_API_KEY` into the `.env` of this bot and of every bot that calls it
-(`shared.apis.local.LocalAPI` sends it).
+Put the same `DOTA2BOT_API_KEY` into the `.env` of this bot and of every bot that calls it
+(`shared.apis.dota2bot.Dota2BotAPI` sends it).
 
-The responses are the Pydantic models of `shared.apis.local`, so the bot and its client share one contract.
+The responses are the Pydantic models of `shared.apis.dota2bot`, so the bot and its client share one contract.
 The `/streamer/{twitch_id}/...` routes answer the questions about a streamer's recorded matches
 (last game, `!wl` session, `!played`), so other bots don't need to read this bot's tables.
 The interactive docs are at `http://127.0.0.1:8000/docs` while the bot runs.
@@ -53,7 +53,7 @@ The bot logs with [loguru](https://github.com/Delgan/loguru) (messages use `{}` 
 The libraries' standard `logging` records are routed into loguru too, see `shared.concepts.logs`.
 Logs go to the console, which is the systemd journal on the VPS (`journalctl -u dota2bot`). Set `LOG_LEVEL=DEBUG` in `.env` to see the debug logs
 (any loguru level works, e.g. `TRACE`).
-The local API doesn't log every request, but it does log the ones rejected for a wrong `X-API-Key`.
+The API doesn't log every request, but it does log the ones rejected for a wrong `X-API-Key`.
 
 ## 📦 Setup
 

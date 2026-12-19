@@ -16,7 +16,7 @@ from ext.friends import matches, queries
 from ext.friends.matches import LiveMatch, MatchSnapshot, forget, get_or_create
 from ext.friends.models import Player
 from shared import clock
-from shared.apis.local import MatchState
+from shared.apis.dota2bot import MatchState
 from shared.apis.steam_web import GameState
 
 if TYPE_CHECKING:

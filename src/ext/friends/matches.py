@@ -14,7 +14,7 @@ from typing import TYPE_CHECKING, override
 from steam.ext import dota2
 
 from shared import clock
-from shared.apis.local import MatchState
+from shared.apis.dota2bot import MatchState
 from shared.apis.steam_web import GameState
 from shared.concepts import prefixed_logger
 
@@ -27,7 +27,7 @@ if TYPE_CHECKING:
     from steam.ext.dota2 import Hero
 
     from core import Dota2Bot
-    from shared.apis.local import TagLiteral
+    from shared.apis.dota2bot import TagLiteral
 
     from .models import Friend
 

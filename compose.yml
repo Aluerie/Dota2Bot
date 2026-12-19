@@ -22,7 +22,7 @@ services:
     # `docker compose stop` sends SIGTERM, then SIGKILL after this long: time to log out of Steam and close the pool
     stop_grace_period: 30s
 
-    # The host's network, not a private one: the local API stays on the VPS's 127.0.0.1:8000, where IreBot calls it,
+    # The host's network, not a private one: the API stays on the VPS's 127.0.0.1:8000, where IreBot calls it,
     # and no new Docker networks or firewall rules appear next to the VPN's.
     network_mode: host
 

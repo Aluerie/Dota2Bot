@@ -15,8 +15,8 @@ from shared.concepts import db, logs
 from web.app import MyFastAPI
 from web.router import router
 
-LOCAL_API_HOST = "127.0.0.1"
-LOCAL_API_PORT = 8000
+API_HOST = "127.0.0.1"
+API_PORT = 8000
 
 # The bot's database migrations, applied when it starts (`shared.concepts.migrations`).
 MIGRATIONS_DIR = Path(__file__).resolve().parent.parent / "migrations"
@@ -49,8 +49,8 @@ async def start_the_bot() -> None:
         # traceback at every shutdown, as the task group cancels the server
         config = uvicorn.Config(
             web_app,
-            host=LOCAL_API_HOST,
-            port=LOCAL_API_PORT,
+            host=API_HOST,
+            port=API_PORT,
             log_config=None,
             access_log=False,
             lifespan="off",
@@ -63,7 +63,7 @@ async def start_the_bot() -> None:
 
 
 def launch() -> None:
-    """Set up logging and run the bot together with its local API."""
+    """Set up logging and run the bot together with its API."""
     with logs.setup_logging(
         starting_up_art=ASCII_STARTING_UP_ART,
         level=env.LOG_LEVEL,

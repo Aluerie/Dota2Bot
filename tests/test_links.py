@@ -11,7 +11,7 @@ from typing import Any, cast, override
 import steam
 
 from ext.friends import links, queries
-from shared.apis.local import LinkStatus
+from shared.apis.dota2bot import LinkStatus
 
 USER = SimpleNamespace(id=1, id64=76561197960265729)
 

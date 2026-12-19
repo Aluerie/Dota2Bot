@@ -29,7 +29,7 @@ class Env(EnvConfig):
     STEAM_API_KEY: str
     WEBHOOK_ERRORS: str
     WEBHOOK_SPAM: str
-    LOCAL_API_KEY: str
+    DOTA2BOT_API_KEY: str
     HEALTHCHECK_URL: str = ""
     # loguru level names
     LOG_LEVEL: Literal["TRACE", "DEBUG", "INFO", "SUCCESS", "WARNING", "ERROR", "CRITICAL"] = "INFO"

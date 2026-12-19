@@ -20,7 +20,7 @@ from steam.gateway import ConnectionClosed
 
 from core import Dota2Bot
 from shared import clock
-from shared.apis.local import MatchState
+from shared.apis.dota2bot import MatchState
 from shared.concepts import prefixed_logger, tasks
 
 from . import links, queries

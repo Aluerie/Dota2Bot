@@ -135,7 +135,7 @@ DELETE_ABANDONED_PENDING_MATCHES = """
     WHERE live = $1 AND outcome IS NULL AND failed >= $2 AND start_time < $3;
 """
 
-# --- Local API: what the other bots ask about a streamer, by their Twitch id ------------------------------------------
+# --- API: what the other bots ask about a streamer, by their Twitch id ------------------------------------------------
 
 # The account the streamer has been seen on last is the one the bots' commands are about.
 SELECT_STREAMER_ACCOUNT = """

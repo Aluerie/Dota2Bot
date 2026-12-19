@@ -18,7 +18,7 @@ from ext.friends.cog import FriendsCog
 from ext.friends.matches import LiveMatch
 from ext.friends.models import Friend, Player
 from ext.friends.presence import RichPresence, Status
-from shared.apis.local import MatchState
+from shared.apis.dota2bot import MatchState
 
 if TYPE_CHECKING:
     from collections.abc import Callable
