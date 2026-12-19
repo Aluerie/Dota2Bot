@@ -4,6 +4,12 @@ on:
   push:
     branches:
       - "main"
+  # weekly, so the image gets the base image's security updates even when nothing is pushed
+  # (the container is recreated only when the base image changed); GitHub pauses this after 60 days without commits
+  schedule:
+    - cron: "17 4 * * 1"
+  # the "Run workflow" button on GitHub
+  workflow_dispatch:
 
 jobs:
   check:
@@ -62,10 +68,12 @@ jobs:
               flock 9
               if [ -d ../Shared-Bot-Utilities ]; then git -C ../Shared-Bot-Utilities pull --ff-only
               else git clone https://github.com/Aluerie/Shared-Bot-Utilities.git ../Shared-Bot-Utilities; fi
-              docker compose build
+              # `--pull`: a newer `python:3.15-slim` (security updates) if there is one, not the copy cached on the VPS
+              docker compose build --pull
             ) 9>../Shared-Bot-Utilities.lock
             # recreates the container only when the image or compose.yml changed, then waits until it's healthy:
             # a bot that crashes or never gets ready fails the deploy
             docker compose up -d --wait --wait-timeout 420
-            # the image the new one replaced, now untagged
+            # the image the new one replaced, now untagged; build cache unused for a week (`image prune` leaves it be)
             docker image prune -f
+            docker builder prune -f --filter until=168h
