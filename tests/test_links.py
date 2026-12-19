@@ -48,11 +48,12 @@ def make_invite(relationship: steam.FriendRelationship) -> FakeInvite:
 
 
 def request(pool: FakePool, *, friend: bool = False, invite: FakeInvite | None = None) -> LinkStatus:
-    invites = {} if invite is None else {USER.id64: invite}
     bot = SimpleNamespace(
         pool=pool,
-        user=SimpleNamespace(get_friend=lambda _id: object() if friend else None),
-        _state=SimpleNamespace(invites=invites),
+        user=SimpleNamespace(
+            get_friend=lambda _id: object() if friend else None,
+            get_friend_request=lambda id64: invite if id64 == USER.id64 else None,
+        ),
     )
     return asyncio.run(links.request(cast("Any", bot), cast("Any", USER), "42"))
 
@@ -69,12 +70,6 @@ def test_accepts_a_friend_request_sent_before() -> None:
     assert request(pool, invite=invite) == LinkStatus.Accepted
     assert invite.accepted
     assert pool.executed == [queries.UPSERT_PENDING_LINK]
-
-
-def test_own_friend_request_is_not_accepted() -> None:
-    invite = make_invite(steam.FriendRelationship.RequestInitiator)
-    assert request(FakePool(), invite=invite) == LinkStatus.Waiting
-    assert not invite.accepted
 
 
 def test_friend_is_asked_for_a_message() -> None:

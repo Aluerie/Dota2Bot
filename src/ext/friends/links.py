@@ -13,8 +13,6 @@ from __future__ import annotations
 import datetime as dt
 from typing import TYPE_CHECKING
 
-import steam
-
 from shared import clock
 from shared.apis.local import LinkStatus
 from shared.concepts import prefixed_logger
@@ -65,10 +63,9 @@ async def request(bot: Dota2Bot, user: User, twitch_id: str) -> LinkStatus:
         return LinkStatus.MessageMe
 
     await pool.execute(queries.UPSERT_PENDING_LINK, user.id, twitch_id, clock.utcnow())
-    # A friend request sent before `!steam-invite` is still waiting in Steam, and `on_invite` doesn't fire for it
-    # again. steam.py has no public way to the incoming requests, so this reads its state.
-    invite = bot._state.invites.get(user.id64)  # ruff: ignore[private-member-access]
-    if isinstance(invite, steam.UserInvite) and invite.relationship == steam.FriendRelationship.RequestRecipient:
+    # a friend request sent before `!steam-invite` is still waiting in Steam, and `on_invite` doesn't fire for it again
+    invite = bot.user.get_friend_request(user.id64)
+    if invite is not None:
         await invite.accept()  # `on_friend_add` completes the link
         return LinkStatus.Accepted
     return LinkStatus.Waiting
