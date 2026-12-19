@@ -2,11 +2,11 @@
 # Licensed under MPL-2.0, see the LICENSE file for details.
 """Friends.
 
-Follows the bot's Steam friends through Dota 2 Rich Presence and inspects their live matches.
+Finds the bot's Steam friends' live matches through the Dota 2 Game Coordinator and inspects them.
 
 The extension is split into
 
-* ``presence`` - parsing Rich Presence into statuses and activities;
+* ``presence`` - parsing Rich Presence for the status text and the party;
 * ``models`` - friends and players;
 * ``matches`` - collecting the data of live matches;
 * ``queries`` - all the SQL;

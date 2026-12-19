@@ -98,7 +98,7 @@ class Dota2Bot(BotBase, dota2.Bot):
         self.pending_invites: dict[int, PendingInvite] = {}
 
         self.log_notifier: LogNotifier = LogNotifier(self)
-        """Sends warnings and logged errors to the errors channel, once `_before_login` starts it."""
+        """Sends warnings and logged errors to #bots, once `_before_login` starts it."""
 
     async def before_login(self) -> None:
         """Before login."""

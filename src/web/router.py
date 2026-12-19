@@ -169,7 +169,8 @@ async def friend(
     return local.Friend(
         id=streamer.steam.id,
         name=streamer.steam.name,
-        is_playing_dota=streamer.is_playing_dota(),
+        # Steam doesn't show the game of friends who appear offline, but a match says it all
+        is_playing_dota=streamer.is_playing_dota() or live is not None,
         status=streamer.rich_presence.display_name,
         party=streamer.rich_presence.party_ids,
         rich_presence=str(streamer.rich_presence),
@@ -178,8 +179,8 @@ async def friend(
             id=live.id,
             game_mode=live.game_mode,
             lobby_type=live.lobby_type,
-            tag=live.tag,
-            message=live.message,
+            tag=live.tag_for(streamer),
+            message="",
             server_steam_id=live.server_steam_id,
             players=[
                 local.FriendLiveMatchPlayer(
@@ -192,7 +193,7 @@ async def friend(
                 for player in live.players.values()
             ],
             started_at=live.started_at,
-            average_mmr=live.average_mmr,
+            average_mmr=None,  # only the lobby lookup by Rich Presence's game id knew it
             state=live.state,
         )
         if live is not None

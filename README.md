@@ -1,11 +1,11 @@
-# Dota2Bot
+# 🎮 Dota2Bot
 
 A Steam bot that follows streamers through their Steam friend list and tells what they are doing in Dota 2.
-It reads their Dota 2 Rich Presence, inspects live matches via the Dota 2 Game Coordinator and the Steam Web API,
+It finds their live matches through the Dota 2 Game Coordinator, inspects them via the Steam Web API,
 keeps a short match history in PostgreSQL and exposes everything through a small local HTTP API
 for a Twitch bot.
 
-## How it works
+## ⚙️ How it works
 
 * A streamer registers on the website, which calls `POST /accept_invite/`; then they send a friend invite to the bot,
   and the bot accepts it only for the next 10 minutes.
@@ -13,23 +13,28 @@ for a Twitch bot.
   so their matches are removed from the database by the next clean up.
 * Someone who removes the bot from their friend list stops being tracked; their account row stays.
   `DELETE /streamer/{twitch_id}` removes the account rows; the matches go with the next clean up.
-* Rich Presence updates of the friends are classified into activities: playing, spectating, in the menu, unsupported.
-* Playing and spectating matches are polled until all players and heroes are known. Playing matches are saved into
-  the database together with all their players, and the outcome is looked up after the friend leaves the match.
+* Every 30 seconds the bot asks the Game Coordinator for the game server of each friend, the way the client does
+  to spectate a friend. This works while friends appear offline, so they don't have to be green-online in Dota 2.
+  Friends whom Steam shows online outside Dota 2 are skipped. No server means the friend is not in a match.
+* Matches are polled from the Steam Web API (`GetRealtimeStats`) until all players and heroes are known;
+  the players are shown as soon as they are known. A friend among the players is playing, otherwise spectating.
+  Matches played by friends are saved into the database together with all their players,
+  and the outcome is looked up after the friends leave the match.
   A friend who comes back into the match (e.g. after a disconnect) makes it live again.
+* Rich Presence is only read for the status text and the party, which Steam doesn't show while friends appear offline.
 * An hourly sync with the friends' match history fills what the bot has missed and adds the `abandon` flag.
 
-## Layout
+## 🗂️ Layout
 
 | Path | What is there |
 |---|---|
 | `src/main.py` | Entry point: runs the bot and the local API together |
 | `src/core/` | The bot class |
 | `src/web/` | FastAPI app and routes (`127.0.0.1:8000`) |
-| `src/ext/friends/` | Rich Presence, live matches, match history (`presence`, `models`, `matches`, `queries`, `cog`) |
+| `src/ext/friends/` | Live matches, match history, Rich Presence (`matches`, `models`, `presence`, `queries`, `cog`) |
 | `migrations/` | Database schema, applied in order |
 
-## Local API
+## 🔌 Local API
 
 The API listens on `127.0.0.1:8000` only, and every request has to carry the shared secret in the `X-API-Key` header.
 Put the same `LOCAL_API_KEY` into the `.env` of this bot and of every bot that calls it
@@ -40,7 +45,7 @@ The `/streamer/{twitch_id}/...` routes answer the questions about a streamer's r
 (last game, `!wl` session, `!played`), so other bots don't need to read this bot's tables.
 The interactive docs are at `http://127.0.0.1:8000/docs` while the bot runs.
 
-## Logging
+## 📜 Logging
 
 The bot logs with [loguru](https://github.com/Delgan/loguru) (messages use `{}` placeholders, not `%s`).
 The libraries' standard `logging` records are routed into loguru too, see `shared.concepts.logs`.
@@ -48,7 +53,7 @@ Logs go to the console, which is the systemd journal on the VPS (`journalctl -u 
 (any loguru level works, e.g. `TRACE`).
 The local API doesn't log every request, but it does log the ones rejected for a wrong `X-API-Key`.
 
-## Setup
+## 📦 Setup
 
 Requires Python 3.14 and [uv](https://docs.astral.sh/uv/).
 
@@ -61,7 +66,7 @@ cp .env.example .env   # fill in the values
 make run
 ```
 
-## Development
+## 🛠️ Development
 
 ```sh
 make ruff     # linter and formatter check
@@ -71,7 +76,7 @@ make check    # both
 make update   # upgrade the dependencies
 ```
 
-## Deployment
+## 🚀 Deployment
 
 Pushes to `main` run `.github/workflows/deploy_service.yml`, which pulls the code on the server and restarts
 the `dota2bot` systemd service (see `dota2bot.service`).

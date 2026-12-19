@@ -2,14 +2,14 @@
 # Licensed under MPL-2.0, see the LICENSE file for details.
 """Rich Presence.
 
-Parses Steam Rich Presence of Dota 2 into statuses and groups those into a few activities the bot cares about.
+Parses Steam Rich Presence of Dota 2 for what the bot shows of it: the status text and the party.
+The bot finds the friends' matches through the Game Coordinator instead, which also works when they appear offline.
 """
 
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass, field
-from enum import StrEnum
+from dataclasses import dataclass
 from typing import Self, override
 
 import steam
@@ -17,80 +17,17 @@ import steam
 from utils.const import SteampyStrEnum
 
 __all__ = (
-    "Activity",
-    "Dashboard",
-    "Incomplete",
-    "PlayingPartialMatch",
     "RichPresence",
-    "SpectatingPartialMatch",
     "Status",
-    "Unrecognized",
-    "UnsupportedPartialMatch",
-    "classify",
 )
 
 PARTY_MEMBER_RE = re.compile(r"members\s\{\ssteam_id:\s([0-9]+)")
 
 
-# --- ACTIVITIES -------------------------------------------------------------------------------------------------------
-
-
-@dataclass(slots=True)
-class Activity:
-    """Base class for the categories the bot sorts Steam Rich Presence statuses into."""
-
-
-@dataclass(slots=True)
-class Incomplete(Activity):
-    """Not enough information yet.
-
-    The bot only reacts to complete activities, e.g. it waits for "Dashboard" instead of reacting to "Closed Dota".
-    """
-
-    msg: str
-
-
-@dataclass(slots=True)
-class Unrecognized(Activity):
-    """Rich Presence status the bot has no category for, e.g. the one of a new event game mode."""
-
-    status: str
-
-
-@dataclass(slots=True)
-class Dashboard(Activity):
-    """The friend is somewhere in the Dota 2 main menu, i.e. not in a match."""
-
-
-@dataclass(slots=True)
-class UnsupportedPartialMatch(Activity):
-    """Match of a kind the bot can't inspect, such as a bot game."""
-
-    msg: str
-
-
-@dataclass(slots=True)
-class PlayingPartialMatch(Activity):
-    """Playing a match; the bot still has to find out the rest of its data."""
-
-    watchable_game_id: str
-
-
-@dataclass(slots=True)
-class SpectatingPartialMatch(Activity):
-    """Spectating a match; the bot still has to find out the rest of its data."""
-
-    watching_server: str
-
-
-# --- RICH PRESENCE ----------------------------------------------------------------------------------------------------
-
-
 class Status(SteampyStrEnum):
     """Enum describing the "status" field in Steam's Rich Presence.
 
-    Only the statuses that matter for the game-flow logic or need a nicer name have to be here.
-    The rest is an unsupported activity, named with the text Steam itself displays for it.
+    Only the statuses that need a nicer name have to be here, the rest is shown as is.
     """
 
     # MY OWN ADDITIONS
@@ -187,39 +124,22 @@ _DISPLAY_NAMES: dict[Status, str] = {
 }
 
 
-class LobbyParam0(StrEnum):
-    """Known Lobby Param 0."""
-
-    DemoMode = "#demo_hero_mode_name"
-    BotMatch = "#DOTA_lobby_type_name_bot_match"
-
-
-# `param1` is a hero level while playing, which is pointless for the game-flow logic to know.
-# Other statuses use it for something else, e.g. the stage of an event game mode.
-_HERO_LEVEL_KEY = "param1"
-_HERO_LEVEL_STATUSES = frozenset({None, Status.Playing.value})
-
-
 @dataclass(slots=True)
 class RichPresence:
     """Rich Presence.
 
-    Normally Rich Presence is just a dictionary of data. This adds the parsed status and ignores noisy keys,
-    so two instances are equal when nothing meaningful changed.
+    Normally Rich Presence is just a dictionary of data. This adds the parsed status.
 
     Attributes
     ----------
     raw
-        Rich Presence data without the ignored keys.
+        Rich Presence data.
     status
-        Parsed "status" field. Not used for comparison, as it is derived from ``raw``.
-    localized
-        The text Steam displays for this Rich Presence. Only looked up for statuses the bot has no category for.
+        Parsed "status" field.
     """
 
     raw: dict[str, str]
-    status: Status = field(compare=False)
-    localized: str | None = field(default=None, compare=False)
+    status: Status
 
     @classmethod
     def from_steam(cls, raw: dict[str, str] | None) -> Self:
@@ -228,11 +148,9 @@ class RichPresence:
         Parameters
         ----------
         raw
-            Rich Presence data of a Steam user. It is ``None`` when the user is offline.
+            Rich Presence data of a Steam user. It is ``None`` when the user is offline or invisible.
         """
         data = dict(raw or {})
-        if data.get("status") in _HERO_LEVEL_STATUSES:
-            data.pop(_HERO_LEVEL_KEY, None)
         if not data:
             return cls(data, Status.RichPresenceNone)
         return cls(data, Status.try_value(data.get("status", Status.NoStatus.value)))
@@ -244,7 +162,7 @@ class RichPresence:
     @property
     def display_name(self) -> str:
         """Chat-send friendly name of what the player is doing."""
-        return self.localized or self.status.display_name
+        return self.status.display_name
 
     @property
     def party_ids(self) -> list[int]:
@@ -252,103 +170,3 @@ class RichPresence:
         # Valve slices a big party string into `party2`
         text = self.raw.get("party", "") + self.raw.get("party2", "")
         return [steam.ID(int(m)).id for m in PARTY_MEMBER_RE.findall(text)]
-
-
-_DASHBOARD_STATUSES = frozenset({
-    Status.Idle,
-    Status.MainMenu,
-    Status.Finding,
-    Status.FindingEvent,
-    Status.FindingYearBeast,
-    Status.OpenSolo,
-    Status.OpenParty,
-    Status.BattleCupRegistering,
-    Status.BattleCupFinding,
-    Status.BattleCupIntermission,
-})
-_PLAYING_STATUSES = frozenset({
-    Status.WaitingToLoad,
-    Status.HeroSelection,
-    Status.Strategy,
-    Status.PreGame,
-    Status.WaitingForMapToLoad,
-    Status.Playing,
-    Status.Coaching,
-    Status.PlayerDraft,
-    Status.GameInProgress,
-    Status.LeagueProgress,
-    Status.LeaguePlaying,
-    Status.BattleCupProgress,
-    Status.BattleCupPlaying,
-    Status.PostGame,
-    Status.Disconnecting,
-})
-_WATCHING_STATUSES = frozenset({
-    Status.Spectating,
-    Status.WatchingTournament,
-    Status.WatchingTI,
-    Status.Casting,
-    Status.SpectatingWhileFinding,
-    Status.WatchingReplay,
-    Status.WatchingTournamentReplay,
-})
-_UNSUPPORTED_STATUSES: dict[Status, str] = {
-    Status.BotPractice: "Bot matches are not supported",
-    Status.PrivateLobby: "Private lobbies (this includes draft in public lobbies) are not supported",
-    Status.CustomGameProgress: "Custom games are not supported",
-    Status.CustomGameLobby: "Custom games are not supported",
-    Status.CoopBot: "Coop vs Bots matches are not supported",
-}
-
-
-def _classify_playing(rp: RichPresence) -> Activity:
-    match rp.raw.get("WatchableGameID"):
-        case None:
-            # something is off, check whether it's one of the lobbies without a watchable game
-            match rp.raw.get("param0"):
-                case LobbyParam0.DemoMode:
-                    return UnsupportedPartialMatch("Demo mode is not supported")
-                case LobbyParam0.BotMatch:
-                    return UnsupportedPartialMatch("Bot matches are not supported")
-                case _:
-                    return Incomplete("Unknown (Rich Presence is 'playing' but watchable_game_id is None)")
-        case "0":
-            # usually this happens when a player has just quit the match into the main menu,
-            # the status flickers for a few seconds to be `watchable_game_id=0`
-            return Incomplete("Unknown (Rich Presence is 'playing' but watchable_game_id=0)")
-        case watchable_game_id:
-            return PlayingPartialMatch(watchable_game_id)
-
-
-def classify(rp: RichPresence) -> Activity:
-    """Turn Rich Presence into an ``Activity``: the category of what the friend is doing.
-
-    ``Incomplete`` means "wait for a more definite status".
-
-    Parameters
-    ----------
-    rp
-        Rich Presence to classify.
-    """
-    status = rp.status
-    if status in _DASHBOARD_STATUSES:
-        return Dashboard()
-    if status in _PLAYING_STATUSES:
-        return _classify_playing(rp)
-    if status in _WATCHING_STATUSES:
-        watching_server = rp.raw.get("watching_server")
-        if watching_server is None:
-            # I think this happens only for watching replays
-            return UnsupportedPartialMatch("Watching replays is not supported")
-        if steam.ID.from_id3(watching_server) is None:
-            # the Steam Web API needs the server's id64, which this can't be turned into
-            return UnsupportedPartialMatch("I can't recognize the server of the spectated match")
-        return SpectatingPartialMatch(watching_server)
-    if status == Status.NoStatus:
-        # usually this happens in exact moment when the player closes Dota
-        return Incomplete("Closed Dota")
-    if status == Status.RichPresenceNone:
-        return Incomplete("No Rich Presence yet")
-    if (msg := _UNSUPPORTED_STATUSES.get(status)) is not None:
-        return UnsupportedPartialMatch(msg)
-    return Unrecognized(status.value)

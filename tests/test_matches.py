@@ -1,26 +1,19 @@
 # Copyright (C) 2020-present, Irene Adler 💜 (@Aluerie).
 # Licensed under MPL-2.0, see the LICENSE file for details.
-"""Tests for the live matches: the match index helper and the collected match data."""
+"""Tests for the live matches: the match index and the collected match data."""
 
 from __future__ import annotations
 
 import asyncio
 import contextlib
 from types import SimpleNamespace
-from typing import TYPE_CHECKING, Any, override
+from typing import TYPE_CHECKING, Any
 
 import pytest
 from steam.ext import dota2
 
 from ext.friends import matches, queries
-from ext.friends.matches import (
-    LiveMatchBatcher,
-    MatchSnapshot,
-    PlayingMatch,
-    TrackedMatch,
-    get_or_create,
-    seconds_until_next_poll,
-)
+from ext.friends.matches import LiveMatch, MatchSnapshot, forget, get_or_create
 from ext.friends.models import Player
 from shared import clock
 from shared.apis.local import MatchState
@@ -28,37 +21,72 @@ from shared.apis.local import MatchState
 if TYPE_CHECKING:
     from collections.abc import AsyncGenerator, Callable
 
-
-def make_match(state: MatchState = MatchState.Starting) -> Any:
-    """Make a stand-in for a live match, only its state matters here."""
-    return SimpleNamespace(state=state)
+SERVER = 90300217985050632
+FRIEND_ID = 10
 
 
-def test_creates_when_missing() -> None:
-    index: dict[str, Any] = {}
-    live = get_or_create(index, "key", make_match)
-    assert index["key"] is live
+def friend(account_id: int = FRIEND_ID) -> Any:
+    return SimpleNamespace(steam=SimpleNamespace(id=account_id))
 
 
-def test_reuses_existing() -> None:
-    index: dict[str, Any] = {}
-    first = get_or_create(index, "key", make_match)
-    second = get_or_create(index, "key", make_match)
-    assert first is second
+# --- the match index --------------------------------------------------------------------------------------------------
 
 
-def test_replaces_match_that_the_bot_gave_up_on() -> None:
-    index: dict[str, Any] = {}
-    first = get_or_create(index, "key", lambda: make_match(MatchState.GaveUp))
-    second = get_or_create(index, "key", make_match)
-    assert first is not second
-    assert index["key"] is second
+@pytest.fixture
+def started(monkeypatch: pytest.MonkeyPatch) -> list[LiveMatch]:
+    """Replace the polling of new matches, the matches that would start polling get collected."""
+    matches_started: list[LiveMatch] = []
+
+    def start(self: LiveMatch) -> None:
+        matches_started.append(self)
+
+    monkeypatch.setattr(LiveMatch, "start", start)
+    return matches_started
 
 
-def test_keeps_live_and_pending_matches() -> None:
-    for state in (MatchState.Live, MatchState.Pending):
-        index = {"key": make_match(state)}
-        assert get_or_create(index, "key", make_match) is index["key"]
+class TestIndex:
+    def test_creates_and_starts_when_missing(self, started: list[LiveMatch]) -> None:
+        index: dict[int, LiveMatch] = {}
+        live = get_or_create(index, SERVER, NO_BOT)
+        assert index[SERVER] is live
+        assert live.server_steam_id == SERVER
+        assert started == [live]
+
+    def test_reuses_existing(self, started: list[LiveMatch]) -> None:
+        index: dict[int, LiveMatch] = {}
+        first = get_or_create(index, SERVER, NO_BOT)
+        assert get_or_create(index, SERVER, NO_BOT) is first
+        assert started == [first]
+
+    @pytest.mark.parametrize("state", [MatchState.GaveUp, MatchState.Completed])
+    def test_replaces_finished_matches(self, started: list[LiveMatch], state: MatchState) -> None:
+        index: dict[int, LiveMatch] = {}
+        first = get_or_create(index, SERVER, NO_BOT)
+        first.state = state
+        second = get_or_create(index, SERVER, NO_BOT)
+        assert second is not first
+        assert index[SERVER] is second
+
+    @pytest.mark.parametrize("state", [MatchState.Starting, MatchState.Live, MatchState.Pending])
+    def test_keeps_unfinished_matches(self, started: list[LiveMatch], state: MatchState) -> None:
+        index: dict[int, LiveMatch] = {}
+        first = get_or_create(index, SERVER, NO_BOT)
+        first.state = state
+        assert get_or_create(index, SERVER, NO_BOT) is first
+
+    def test_forget(self, started: list[LiveMatch]) -> None:
+        index: dict[int, LiveMatch] = {}
+        live = get_or_create(index, SERVER, NO_BOT)
+        forget(index, live)
+        assert index == {}
+
+    def test_forget_keeps_a_newer_match_on_the_same_server(self, started: list[LiveMatch]) -> None:
+        index: dict[int, LiveMatch] = {}
+        old = get_or_create(index, SERVER, NO_BOT)
+        old.state = MatchState.GaveUp
+        new = get_or_create(index, SERVER, NO_BOT)
+        forget(index, old)
+        assert index == {SERVER: new}
 
 
 # --- live match data -------------------------------------------------------------------------------------------------
@@ -88,17 +116,13 @@ class FakePool:
 NO_BOT: Any = None
 
 
-class FakeMatch(TrackedMatch):
-    """Tracked match that doesn't poll on its own."""
-
-    @override
-    async def fetch_snapshot(self) -> MatchSnapshot:
-        raise NotImplementedError
+def make_bot(pool: FakePool | None = None) -> Any:
+    return SimpleNamespace(pool=pool or FakePool(), friends_index={FRIEND_ID: friend()})
 
 
-def make_snapshot(players: list[tuple[int, Any]]) -> MatchSnapshot:
+def make_snapshot(players: list[tuple[int, Any]], *, match_id: int | None = 7) -> MatchSnapshot:
     return MatchSnapshot(
-        id=7,
+        id=match_id,
         lobby_type=dota2.LobbyType.Ranked,
         game_mode=dota2.GameMode.AllPick,
         started_at=clock.utcnow(),
@@ -121,7 +145,7 @@ def profile_cards(monkeypatch: pytest.MonkeyPatch) -> list[int]:
 
 class TestApplySnapshot:
     def test_hidden_profiles_are_separate_players(self, profile_cards: list[int]) -> None:
-        match = FakeMatch(NO_BOT, "playing")
+        match = LiveMatch(NO_BOT, SERVER)
         asyncio.run(match._apply(make_snapshot([(10, "a"), (0, "b"), (0, "c"), (4294967295, "d")])))
 
         assert [(p.player_slot, p.id, p.hero) for p in match.players.values()] == [
@@ -134,7 +158,7 @@ class TestApplySnapshot:
         assert profile_cards == [10]
 
     def test_known_players_only_get_their_hero_refreshed(self, profile_cards: list[int]) -> None:
-        match = FakeMatch(NO_BOT, "playing")
+        match = LiveMatch(NO_BOT, SERVER)
         asyncio.run(match._apply(make_snapshot([(10, ""), (0, "")])))
         first = match.players[0]
         asyncio.run(match._apply(make_snapshot([(10, "a"), (0, "b")])))
@@ -153,7 +177,7 @@ class TestApplySnapshot:
             return Player(account_id, player_slot, 100, "Herald", hero)
 
         monkeypatch.setattr(Player, "create", create)
-        match = FakeMatch(NO_BOT, "playing")
+        match = LiveMatch(NO_BOT, SERVER)
         asyncio.run(match._apply(make_snapshot([(10, ""), (11, "")])))
 
         assert [(p.id, p.rank_display_name, p.profile_unknown) for p in match.players.values()] == [
@@ -170,27 +194,109 @@ class TestApplySnapshot:
         assert requested == [10, 11, 11]
 
 
-class UnpolledPlayingMatch(PlayingMatch):
-    """Playing match that doesn't poll on its own."""
+@pytest.mark.usefixtures("profile_cards")
+class TestPoll:
+    def test_players_are_shown_before_their_heroes(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        """The way a match looked from the start: no teams, then players without heroes, then the heroes."""
+        monkeypatch.setattr(matches, "POLL_INTERVAL", 0)
+        match = LiveMatch(make_bot(), SERVER)
+        seen: list[tuple[MatchState, list[int]]] = []
+        snapshots = iter([
+            KeyError("teams"),
+            make_snapshot([(10, dota2.Hero.NONE), (20, dota2.Hero.NONE)], match_id=None),
+            make_snapshot([(10, dota2.Hero.NONE), (20, dota2.Hero.NONE)]),
+            make_snapshot([(10, dota2.Hero.Axe), (20, dota2.Hero.Lina)]),
+        ])
 
-    @override
-    def start(self) -> None:
-        pass
+        async def fetch_snapshot() -> MatchSnapshot:
+            seen.append((match.state, [p.id for p in match.players.values()]))
+            snapshot = next(snapshots)
+            if isinstance(snapshot, Exception):
+                raise snapshot
+            return snapshot
+
+        match.fetch_snapshot = fetch_snapshot  # ty: ignore[invalid-assignment]
+        asyncio.run(match._poll())
+
+        assert seen == [
+            (MatchState.Starting, []),
+            (MatchState.Starting, []),
+            (MatchState.Starting, [10, 20]),
+            (MatchState.Starting, [10, 20]),
+        ]
+        assert match.state == MatchState.Live
+        assert match.recorded
+
+    def test_gives_up(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setattr(matches, "POLL_INTERVAL", 0)
+        monkeypatch.setattr(matches, "POLL_ATTEMPTS", 3)
+        match = LiveMatch(make_bot(), SERVER)
+
+        async def fetch_snapshot() -> MatchSnapshot:
+            return make_snapshot([(10, dota2.Hero.NONE)])
+
+        match.fetch_snapshot = fetch_snapshot  # ty: ignore[invalid-assignment]
+        asyncio.run(match._poll())
+
+        assert match.state == MatchState.GaveUp
+
+
+def test_fetch_snapshot_has_no_match_id_until_the_server_has_one() -> None:
+    async def get_real_time_stats(_server_steam_id: int) -> Any:
+        return SimpleNamespace(
+            id=0,
+            lobby_type=dota2.LobbyType.Unranked,
+            game_mode=dota2.GameMode.Turbo,
+            started_at=clock.utcnow(),
+            players=[SimpleNamespace(id=10, hero=dota2.Hero.NONE)],
+        )
+
+    bot: Any = SimpleNamespace(steam_web=SimpleNamespace(get_real_time_stats=get_real_time_stats))
+    snapshot = asyncio.run(LiveMatch(bot, SERVER).fetch_snapshot())
+    assert snapshot.id is None
+    assert snapshot.players == [(10, dota2.Hero.NONE)]
+
+
+class TestTag:
+    def test_playing_until_the_players_are_known(self) -> None:
+        assert LiveMatch(NO_BOT, SERVER).tag_for(friend()) == "playing"
+
+    def test_playing_or_spectating(self) -> None:
+        match = LiveMatch(NO_BOT, SERVER)
+        match.players = {0: Player(FRIEND_ID, 0, 100, "Herald", dota2.Hero.Axe)}
+        assert match.tag_for(friend()) == "playing"
+        assert match.tag_for(friend(99)) == "spectating"
 
 
 class TestOnLive:
-    def make_match(self, pool: FakePool) -> PlayingMatch:
-        bot: Any = SimpleNamespace(pool=pool)
-        match = UnpolledPlayingMatch(bot, "123", LiveMatchBatcher(fetch_nothing))
+    def make_match(self, pool: FakePool, *, player_id: int = FRIEND_ID) -> LiveMatch:
+        match = LiveMatch(make_bot(pool), SERVER)
         match.id = 7
         match.lobby_type = dota2.LobbyType.Ranked
         match.state = MatchState.Live
+        match.players = {0: Player(player_id, 0, 100, "Herald", dota2.Hero.Axe)}
         return match
 
-    def test_saves_the_match(self) -> None:
+    def test_saves_the_match_played_by_a_friend(self) -> None:
         pool = FakePool()
-        asyncio.run(self.make_match(pool).on_live())
+        match = self.make_match(pool)
+        asyncio.run(match.on_live())
         assert [query for query, _ in pool.executed] == [queries.INSERT_MATCH, queries.INSERT_MATCH_PLAYER]
+        assert match.recorded
+
+    def test_spectated_match_is_not_saved(self) -> None:
+        pool = FakePool()
+        match = self.make_match(pool, player_id=99)
+        asyncio.run(match.on_live())
+        assert pool.executed == []
+        assert not match.recorded
+
+    def test_practice_lobby_is_not_saved(self) -> None:
+        pool = FakePool()
+        match = self.make_match(pool)
+        match.lobby_type = dota2.LobbyType.Practice
+        asyncio.run(match.on_live())
+        assert pool.executed == []
 
     def test_friend_leaving_before_the_commit_is_not_lost(self) -> None:
         pool = FakePool()
@@ -203,75 +309,3 @@ class TestOnLive:
         asyncio.run(match.on_live())
 
         assert pool.executed[-1] == (queries.UPDATE_MATCH_STATE, (MatchState.Pending, 7))
-
-
-async def fetch_nothing(_lobby_ids: list[int]) -> list[Any]:
-    return []
-
-
-@pytest.fixture
-def no_batch_window(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(matches, "BATCH_WINDOW", 0)
-
-
-@pytest.mark.usefixtures("no_batch_window")
-class TestLiveMatchBatcher:
-    def test_lookups_made_together_share_one_request(self) -> None:
-        requests: list[list[int]] = []
-
-        async def fetch(lobby_ids: list[int]) -> list[Any]:
-            requests.append(lobby_ids)
-            return [SimpleNamespace(lobby_id=lobby_id) for lobby_id in lobby_ids if lobby_id != 3]
-
-        async def main() -> tuple[Any, ...]:
-            batcher = LiveMatchBatcher(fetch)
-            return await asyncio.gather(batcher.get(1), batcher.get(2), batcher.get(3), batcher.get(1))
-
-        results = asyncio.run(main())
-        assert requests == [[1, 2, 3]]
-        assert [getattr(result, "lobby_id", None) for result in results] == [1, 2, None, 1]
-
-    def test_later_lookups_get_their_own_request(self) -> None:
-        requests: list[list[int]] = []
-
-        async def fetch(lobby_ids: list[int]) -> list[Any]:
-            requests.append(lobby_ids)
-            return []
-
-        async def main() -> None:
-            batcher = LiveMatchBatcher(fetch)
-            await batcher.get(1)
-            await batcher.get(2)
-
-        asyncio.run(main())
-        assert requests == [[1], [2]]
-
-    def test_a_failed_request_fails_every_lookup_in_it(self) -> None:
-        async def fetch(_lobby_ids: list[int]) -> list[Any]:
-            raise TimeoutError
-
-        async def main() -> tuple[Any, ...]:
-            batcher = LiveMatchBatcher(fetch)
-            return await asyncio.gather(batcher.get(1), batcher.get(2), return_exceptions=True)
-
-        assert [type(result) for result in asyncio.run(main())] == [TimeoutError, TimeoutError]
-
-    def test_a_cancelled_lookup_does_not_break_the_others(self) -> None:
-        async def fetch(lobby_ids: list[int]) -> list[Any]:
-            return [SimpleNamespace(lobby_id=lobby_id) for lobby_id in lobby_ids]
-
-        async def main() -> Any:
-            batcher = LiveMatchBatcher(fetch)
-            cancelled = asyncio.create_task(batcher.get(1))
-            kept = asyncio.create_task(batcher.get(2))
-            await asyncio.sleep(0)
-            cancelled.cancel()
-            return await kept
-
-        assert asyncio.run(main()).lobby_id == 2
-
-
-def test_polls_wait_for_the_shared_clock() -> None:
-    for _ in range(100):
-        delay = seconds_until_next_poll()
-        assert matches.POLL_INTERVAL / 2 <= delay <= matches.POLL_INTERVAL * 1.5

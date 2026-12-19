@@ -2,7 +2,7 @@
 # Licensed under MPL-2.0, see the LICENSE file for details.
 """Friends cog.
 
-Follows the bot's Steam friends through Dota 2 Rich Presence and inspects their live matches.
+Finds the bot's Steam friends' live matches through the Dota 2 Game Coordinator and inspects them.
 """
 
 from __future__ import annotations
@@ -10,12 +10,12 @@ from __future__ import annotations
 import asyncio
 import datetime as dt
 import inspect
-import pprint
 import time
-from typing import TYPE_CHECKING, override
+from typing import override
 
 import steam
 from steam.ext import commands, dota2
+from steam.ext.dota2.protobufs.watch import SpectateFriendGameResponseEWatchLiveResult as WatchResult
 
 from core import Dota2Bot
 from shared import clock
@@ -23,20 +23,9 @@ from shared.apis.local import MatchState
 from shared.concepts import prefixed_logger, tasks
 
 from . import queries
-from .matches import LiveMatchBatcher, PlayingMatch, SpectatingMatch, TrackedMatch, UnsupportedMatch, get_or_create
-from .models import DOTA_APP_ID, Friend
-from .presence import (
-    Dashboard,
-    PlayingPartialMatch,
-    RichPresence,
-    SpectatingPartialMatch,
-    Unrecognized,
-    UnsupportedPartialMatch,
-    classify,
-)
-
-if TYPE_CHECKING:
-    from .matches import LiveMatch
+from .matches import LiveMatch, forget, get_or_create
+from .models import Friend
+from .presence import RichPresence
 
 __all__ = ("FriendsCog",)
 
@@ -44,9 +33,7 @@ log = prefixed_logger("👥")
 
 
 FRIEND_LIST_RETRY_DELAY = 30  # seconds before another attempt to get the bot's friend list
-# Seconds before a friend who isn't playing Dota anymore leaves their match: whenever the bot reconnects,
-# Steam says that everyone is offline and corrects itself right after.
-QUIT_GRACE_PERIOD = 5
+MATCH_CHECK_INTERVAL = 30  # seconds between asking the Game Coordinator about each friend's match
 MAX_FAILED_LOOKUPS = 17  # pending matches that failed this many outcome lookups are ignored
 # Seconds between outcome lookups of a pending match: doubles after every failed lookup, up to the max.
 # With 17 lookups that's about an hour, long enough for a match a friend has left early to end.
@@ -56,8 +43,6 @@ MATCH_HISTORY_MAX_AGE = dt.timedelta(hours=48)
 LIVE_MATCH_MAX_AGE = dt.timedelta(hours=8)
 MATCHES_KEPT_PER_FRIEND = 20
 PENDING_INVITE_TTL = dt.timedelta(minutes=10)
-LOCALIZATION_TIMEOUT = 15  # seconds Steam gets to send the texts it displays for Rich Presence
-LOCALIZATION_COOLDOWN = 10 * 60  # seconds before the texts can be requested again to look for a missing one
 
 
 def deleted_count(status: str) -> int:
@@ -68,33 +53,21 @@ def deleted_count(status: str) -> int:
 class FriendsCog(commands.Cog[Dota2Bot]):
     """Component with all 9kmmrbot-like Dota 2 features.
 
-    This component uses Dota 2 Rich Presence (RP), Dota 2 web API and Dota 2 Game Coordinator (GC) API calls
-    to figure out current state of each friend in the bot's steam friend list.
-    If they are currently playing - the bot activates special chat commands inspecting their live match.
-    The bot also stores some match history information in the database for some features/commands to use.
+    Every ``MATCH_CHECK_INTERVAL`` seconds the bot asks the Dota 2 Game Coordinator for the game server of each friend,
+    the way the client does when you spectate a friend. The Steam Web API then tells what's going on on that server:
+    the players, their heroes, the score. The bot also stores some match history in the database for some commands.
 
     Notes
     -----
-    * The restrictions of such approach are
-        1. people have to add the bot into their friend list;
-        2. people have to play Dota 2 while being green-online in steam.
-
-      The other solution that would solve these problems would be using Dota 2 Game State Integration (GSI),
-      which I'm going to implement one day.
+    * The friends have to add the bot into their friend list: the Game Coordinator doesn't answer for strangers.
+    * It works while they appear offline, so, unlike with Rich Presence, they don't have to be green-online in Dota.
+    * Asking for the game without the spectator delay needs Dota Plus, so the bot doesn't.
     """
 
     def __init__(self) -> None:
         super().__init__()
-        self.play_matches: dict[str, PlayingMatch] = {}  # watchable game id -> match
-        self.spectate_matches: dict[str, SpectatingMatch] = {}  # watching server -> match
-        # playing matches look their data up together, one Game Coordinator request per polling round
-        self.live_match_batcher = LiveMatchBatcher(lambda lobby_ids: self.bot.live_matches(lobby_ids=lobby_ids))
+        self.matches: dict[int, LiveMatch] = {}  # game server id64 -> match
 
-        self._reported_statuses: set[str] = set()
-        # the texts Steam displays for Rich Presence, requested when the first unrecognized status comes
-        self._localization: steam.RichPresenceLocalization | None = None
-        self._localization_lock = asyncio.Lock()
-        self._next_localization_fetch: float = 0.0  # `time.monotonic()`
         # pending match id -> `time.monotonic()` of its next outcome lookup, only for matches that failed one
         self._next_lookup: dict[int, float] = {}
         # (friend id, match id) -> start time of match history entries that can't be saved
@@ -103,6 +76,7 @@ class FriendsCog(commands.Cog[Dota2Bot]):
         self._silent_history: set[int] = set()
 
         self.fill_friends.start()
+        self.check_matches.start()
         self.process_pending_matches.start()
         self.double_check_gc_match_history.start()
         self.remove_way_too_old_matches.start()
@@ -112,17 +86,17 @@ class FriendsCog(commands.Cog[Dota2Bot]):
         """Stop all the loops and the polling of matches that are still collecting their data."""
         for loop in (
             self.fill_friends,
+            self.check_matches,
             self.double_check_gc_match_history,
             self.remove_way_too_old_matches,
             self.process_pending_matches,
         ):
             loop.cancel()
-        for index in (self.play_matches, self.spectate_matches):
-            for live in index.values():
-                if live.state == MatchState.Starting:
-                    live.cancel()
+        for live in self.matches.values():
+            if live.state == MatchState.Starting:
+                live.cancel()
 
-    # --- rich presence ---
+    # --- friends ---
 
     def _index_friend(self, steam_friend: steam.Friend) -> Friend:
         """Add a friend of the bot into the index, unless they are there already, and get the indexed friend.
@@ -140,7 +114,7 @@ class FriendsCog(commands.Cog[Dota2Bot]):
 
     @tasks.loop(count=1, wait_for_ready=True)
     async def fill_friends(self) -> None:
-        """Index bot's friend list and analyze their rich presences."""
+        """Index bot's friend list."""
         log.debug("Indexing bot's friend list.")
         while True:
             try:
@@ -153,20 +127,12 @@ class FriendsCog(commands.Cog[Dota2Bot]):
 
         for steam_friend in steam_friends:
             self._index_friend(steam_friend)
-
-        # From now on `on_user_update` handles changes, so none get lost while the initial analysis is running.
         self.bot.friend_index_ready.set()
         log.info("Indexed {} friends of the bot.", len(self.bot.friends_index))
 
-        for friend in list(self.bot.friends_index.values()):
-            try:
-                await self.analyze_rich_presence(friend)
-            except Exception:
-                log.exception("Failed to analyze rich presence of {!r}", friend)
-
     @commands.Cog.listener()
     async def on_user_update(self, _: dota2.User, after: dota2.User) -> None:
-        """Handle a Steam user getting updated, due to one or more of their attributes changing.
+        """Keep the friend's Steam user and Rich Presence up to date, for their status and party.
 
         Parameters
         ----------
@@ -175,74 +141,71 @@ class FriendsCog(commands.Cog[Dota2Bot]):
         after
             The user after the update.
         """
-        # Only the bot's friends are tracked: they get indexed on startup and in ``on_friend_add``.
         # Other users, such as party members and lobby players, also trigger this event.
         friend = self.bot.friends_index.get(after.id)
-        if friend is None:
-            return
+        if friend is not None:
+            friend.steam = after
+            friend.rich_presence = RichPresence.from_steam(after.rich_presence)
 
-        friend.steam = after
-        rich_presence = RichPresence.from_steam(after.rich_presence)
-        playing_dota = friend.is_playing_dota()
-        # the game and its rich presence can come in separate updates
-        if friend.rich_presence == rich_presence and friend.playing_dota == playing_dota:
-            return
+    # --- live matches ---
 
-        friend.rich_presence = rich_presence
-        friend.playing_dota = playing_dota
-        log.debug("Recognized rich presence update for {!r}: {!r}", friend, rich_presence)
-        if not playing_dota:
-            await asyncio.sleep(QUIT_GRACE_PERIOD)
-            if friend.is_playing_dota():
-                return  # the update that brought them back has been handled on its own
-        if self.bot.friend_index_ready.is_set():
-            await self.analyze_rich_presence(friend)
-        # otherwise ``fill_friends`` is going to analyze everyone once it's done
+    @tasks.loop(seconds=MATCH_CHECK_INTERVAL)
+    async def check_matches(self) -> None:
+        """Find out which match each friend is in, if any.
 
-    async def analyze_rich_presence(self, friend: Friend) -> None:
-        """Analyze Rich Presence.
+        An exception would stop the loop for good, so one friend's failure only skips that friend this time.
+        """
+        if not self.bot.is_gc_ready():
+            return  # the requests would only time out
+        for friend in list(self.bot.friends_index.values()):
+            try:
+                await self.check_match(friend)
+            except Exception:
+                log.exception("Failed to check the match of {!r}", friend)
 
-        Central function for this component.
-        The bot tracks friends' game-flow via inspecting their rich presence.
-        If the bot detects a new game being played or watched - it will do necessary actions to
-        prepare those matches for further inspection.
+    async def check_match(self, friend: Friend) -> None:
+        """Ask the Game Coordinator which game server the friend is on, and attach them to the match there.
+
+        An unclear answer changes nothing: the friend is checked again in ``MATCH_CHECK_INTERVAL`` seconds.
 
         Parameters
         ----------
         friend
-            The friend whose Rich Presence has changed.
-
-        Warnings
-        --------
-        The code in this function is also quite volatile. Valve are quite inconsistent in their Rich Presence data,
-        so the logic might break any day.
+            The friend to check.
         """
-        if not friend.is_playing_dota():
+        if friend.is_visibly_outside_dota():
+            server_steam_id = 0
+        else:
+            try:
+                response = await self.bot.spectate_friend_game(friend.steam.id)
+            except TimeoutError:
+                log.debug("Game Coordinator didn't answer about the match of {!r}", friend)
+                return
+            match response.watch_live_result:
+                case WatchResult.Success:
+                    # 0 when the friend isn't in a match
+                    server_steam_id = response.server_steamid
+                case WatchResult.ErrorLobbyNotFound:
+                    server_steam_id = 0
+                case result:
+                    log.debug("Game Coordinator can't tell the match of {!r}: {!r}", friend, result)
+                    return
+
+        if self.bot.friends_index.get(friend.steam.id) is not friend:
+            return  # they were removed from the friends while the request was going
+
+        if not server_steam_id:
             await self.conclude_match(friend)
             return
 
-        await self.bot.pool.execute(queries.UPDATE_ACCOUNT_LAST_SEEN, clock.utcnow(), friend.steam.id)
-
-        match classify(friend.rich_presence):
-            case Dashboard():
-                await self.conclude_match(friend)
-            case PlayingPartialMatch(watchable_game_id=game_id):
-                live = get_or_create(
-                    self.play_matches, game_id, lambda: PlayingMatch(self.bot, game_id, self.live_match_batcher)
-                )
-                await self._attach(friend, live)
-                if live.state == MatchState.Pending:
-                    await self._resume_match(live, friend)
-            case SpectatingPartialMatch(watching_server=server):
-                live = get_or_create(self.spectate_matches, server, lambda: SpectatingMatch(self.bot, server))
-                await self._attach(friend, live)
-            case UnsupportedPartialMatch(msg=msg):
-                await self._attach_unsupported(friend, msg)
-            case Unrecognized(status=status):
-                await self._handle_unrecognized(friend, status)
-            case _:
-                # Incomplete activities - wait for confirmed activities.
-                pass
+        live = friend.live_match
+        if live is None or live.server_steam_id != server_steam_id:
+            live = get_or_create(self.matches, server_steam_id, self.bot)
+            await self._attach(friend, live)
+            # the account the streamer is seen playing on is the one the commands are about
+            await self.bot.pool.execute(queries.UPDATE_ACCOUNT_LAST_SEEN, clock.utcnow(), friend.steam.id)
+        if live.state == MatchState.Pending:
+            await self._resume_match(live, friend)
 
     async def _attach(self, friend: Friend, live: LiveMatch) -> None:
         if friend.live_match is not live:
@@ -250,84 +213,13 @@ class FriendsCog(commands.Cog[Dota2Bot]):
         friend.live_match = live
         live.add_friend(friend)
 
-    async def _attach_unsupported(self, friend: Friend, msg: str) -> None:
-        current = friend.live_match
-        if not (isinstance(current, UnsupportedMatch) and current.message == msg):
-            await self._attach(friend, UnsupportedMatch(self.bot, msg))
-
-    async def _get_localization(self, status: str) -> steam.RichPresenceLocalization | None:
-        """Get the texts Steam displays for Dota 2's Rich Presence.
-
-        They are requested again when the status is missing, because Dota 2 updates add new ones.
-
-        Parameters
-        ----------
-        status
-            Raw status that is going to be looked up.
-        """
-        async with self._localization_lock:
-            missing = self._localization is None or status not in self._localization
-            if missing and time.monotonic() >= self._next_localization_fetch:
-                self._next_localization_fetch = time.monotonic() + LOCALIZATION_COOLDOWN
-                try:
-                    async with asyncio.timeout(LOCALIZATION_TIMEOUT):
-                        self._localization = await self.bot.get_app(DOTA_APP_ID).rich_presence_localization()
-                except Exception:
-                    log.exception("Failed to get the Rich Presence localization")
-            return self._localization
-
-    async def _handle_unrecognized(self, friend: Friend, status: str) -> None:
-        """Treat a status without a category as an unsupported activity, named the way Steam displays it.
-
-        The developers only get notified when Steam has no text for the status either.
-
-        Parameters
-        ----------
-        friend
-            The friend with the status.
-        status
-            Raw status.
-        """
-        rich_presence = friend.rich_presence
-        localization = await self._get_localization(status)
-        if friend.rich_presence is not rich_presence or not friend.is_playing_dota():
-            return  # they have moved on in the meantime, that update is handled on its own
-
-        text = None
-        if localization is not None:
-            text = localization.format(rich_presence.raw | {"steam_display": status})
-        if text is None:
-            await self._report_unrecognized(friend, status)
-            return
-
-        if status not in self._reported_statuses:
-            self._reported_statuses.add(status)
-            log.info("Rich Presence status `{}` has no category, treating it as unsupported: {}", status, text)
-        rich_presence.localized = text
-        await self._attach_unsupported(friend, f"{text} is not supported")
-
-    async def _report_unrecognized(self, friend: Friend, status: str) -> None:
-        if status in self._reported_statuses:
-            return
-        self._reported_statuses.add(status)
-        rich_presence = friend.rich_presence
-        text = (
-            "Uncategorized Rich Presence Status\n"
-            f"friend=`{friend!r}`\n"
-            f"status=`{rich_presence.status.value}`\n"
-            # Discord messages are limited to 2000 characters
-            f"rich_presence.raw=```json\n{pprint.pformat(rich_presence.raw)[:1200]}```"
-        )
-        log.warning(text)
-        await self.bot.notify_developers(text)
-
     # --- pending matches ---
 
     async def conclude_match(self, friend: Friend) -> None:
         """Detach the friend from their match, and conclude the match if they were the last one in it.
 
-        A live match becomes pending, meaning that the bot is waiting for its outcome.
-        A match that never got its data gets abandoned.
+        A recorded live match becomes pending, meaning that the bot is waiting for its outcome.
+        A match that never got its data gets abandoned, and the bot forgets the rest.
 
         Parameters
         ----------
@@ -342,11 +234,12 @@ class FriendsCog(commands.Cog[Dota2Bot]):
         if live.friends:
             return
 
-        if isinstance(live, TrackedMatch) and live.state == MatchState.Starting:
-            # The lobby terminated before heroes were picked.
+        if live.state == MatchState.Starting:
+            # The friends left before the heroes were known, e.g. the lobby terminated during the draft.
             log.info("{!r}: abandoned, the last friend {!r} left before the match data was complete", live, friend)
             live.cancel()
-        elif isinstance(live, PlayingMatch) and live.state == MatchState.Live:
+            forget(self.matches, live)
+        elif live.state == MatchState.Live and live.recorded:
             log.info("{!r}: pending, the last friend {!r} left", live, friend)
             live.state = MatchState.Pending
             try:
@@ -355,8 +248,11 @@ class FriendsCog(commands.Cog[Dota2Bot]):
                 # Not raised further: the caller still has to attach the friend to their next match.
                 # The row stays live, so the hourly match history sync is what fills its outcome.
                 log.exception("{!r}: failed to save the pending state", live)
+        elif live.state != MatchState.Pending:
+            # spectated matches and the ones the bot gave up on, nothing to wait for
+            forget(self.matches, live)
 
-    async def _resume_match(self, live: PlayingMatch, friend: Friend) -> None:
+    async def _resume_match(self, live: LiveMatch, friend: Friend) -> None:
         """Make a pending match live again, because a friend has come back into it, e.g. after a disconnect.
 
         Otherwise the bot would keep looking up the outcome of a match that is still going,
@@ -440,9 +336,9 @@ class FriendsCog(commands.Cog[Dota2Bot]):
         await self.bot.pool.execute(queries.UPDATE_MATCH_OUTCOME, minimal.outcome, match_id, MatchState.Completed)
         self._next_lookup.pop(match_id, None)
         # Otherwise the match in memory stays pending, and a friend coming back to it would make it live again.
-        for live in self.play_matches.values():
-            if live.id == match_id:
-                live.state = MatchState.Completed
+        for live in [live for live in self.matches.values() if live.id == match_id]:
+            live.state = MatchState.Completed
+            forget(self.matches, live)
         log.info("Match {} is completed with the outcome {!r}", match_id, minimal.outcome)
 
     # --- match history and database care ---
@@ -544,9 +440,8 @@ class FriendsCog(commands.Cog[Dota2Bot]):
             del self._unstorable_history[key]
 
         cut_off = clock.utcnow() - LIVE_MATCH_MAX_AGE
-        for index in (self.play_matches, self.spectate_matches):
-            for key in [key for key, live in index.items() if live.started_at < cut_off]:
-                del index[key]
+        for key in [key for key, live in self.matches.items() if live.started_at < cut_off]:
+            del self.matches[key]
 
         # invites that were never used would stay in memory forever otherwise
         invite_cut_off = clock.utcnow() - PENDING_INVITE_TTL
@@ -582,6 +477,7 @@ class FriendsCog(commands.Cog[Dota2Bot]):
         """
         await self.bot.wait_until_gc_ready()
 
+    @check_matches.before_loop
     @double_check_gc_match_history.before_loop
     @remove_way_too_old_matches.before_loop
     @process_pending_matches.before_loop
@@ -644,7 +540,6 @@ class FriendsCog(commands.Cog[Dota2Bot]):
                 log.exception("Failed to save the account of friend {!r}", steam_friend)
 
         friend = self._index_friend(steam_friend)
-        await self.analyze_rich_presence(friend)
         await self.bot.wait_until_gc_ready()
         await self._sync_history(friend)
 

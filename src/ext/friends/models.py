@@ -10,6 +10,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Self, override
 
+import steam
+
 from .presence import RichPresence
 
 if TYPE_CHECKING:
@@ -55,19 +57,15 @@ class Friend:
     steam
         The Steam user, refreshed on every ``on_user_update`` event.
     rich_presence
-        The last parsed Dota 2 Rich Presence of the friend.
-    playing_dota
-        Whether the friend was playing Dota 2 the last time their updates were handled.
+        The last parsed Dota 2 Rich Presence of the friend. Empty while they appear offline.
     live_match
-        What the friend is doing right now, if anything is worth tracking.
+        The match the friend is playing or spectating, if any.
     """
 
     def __init__(self, user: dota2.User) -> None:
         self.steam: dota2.User = user
-
-        # these get updated with `on_user_update` steamio event
+        # updated with `on_user_update` steamio event
         self.rich_presence: RichPresence = RichPresence.from_steam(user.rich_presence)
-        self.playing_dota: bool = self.is_playing_dota()
         self.live_match: LiveMatch | None = None
 
     @override
@@ -75,8 +73,15 @@ class Friend:
         return f'<{self.__class__.__name__} name="{self.steam.name}" id={self.steam.id}>'
 
     def is_playing_dota(self) -> bool:
-        """Whether this friend is playing Dota 2 or not."""
+        """Whether Steam shows this friend in Dota 2. It doesn't for friends who appear offline."""
         return bool(app := self.steam.app) and app.id == DOTA_APP_ID
+
+    def is_visibly_outside_dota(self) -> bool:
+        """Whether Steam shows this friend online but not in Dota 2, so they can't be in a match.
+
+        Friends who appear offline (Invisible or Offline status) may still be playing.
+        """
+        return self.steam.state != steam.PersonaState.Offline and not self.is_playing_dota()
 
 
 @dataclass
