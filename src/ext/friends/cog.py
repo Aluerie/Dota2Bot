@@ -16,6 +16,7 @@ from typing import override
 import steam
 from steam.ext import commands, dota2
 from steam.ext.dota2.protobufs.watch import SpectateFriendGameResponseEWatchLiveResult as WatchResult
+from steam.gateway import ConnectionClosed
 
 from core import Dota2Bot
 from shared import clock
@@ -260,7 +261,8 @@ class FriendsCog(commands.Cog[Dota2Bot]):
         """
         try:
             response = await self.bot.spectate_friend_game(friend.steam.id)
-        except TimeoutError:
+        except TimeoutError, ConnectionClosed:
+            # `ConnectionClosed`: Steam dropped the connection while waiting, e.g. on the bot's shutdown
             log.debug("Game Coordinator didn't answer about the match of {!r}", friend)
             return None
         match response.watch_live_result:
