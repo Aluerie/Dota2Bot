@@ -7,6 +7,7 @@ Things the bot tracks: the friends from its Steam friend list and the players of
 
 from __future__ import annotations
 
+import asyncio
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Self, override
 
@@ -60,6 +61,9 @@ class Friend:
         The last parsed Dota 2 Rich Presence of the friend. Empty while they appear offline.
     live_match
         The match the friend is playing or spectating, if any.
+    check_lock
+        Held while the bot checks the friend's match, so the regular check and the one Rich Presence asks for
+        don't run at the same time.
     """
 
     def __init__(self, user: dota2.User) -> None:
@@ -67,6 +71,7 @@ class Friend:
         # updated with `on_user_update` steamio event
         self.rich_presence: RichPresence = RichPresence.from_steam(user.rich_presence)
         self.live_match: LiveMatch | None = None
+        self.check_lock: asyncio.Lock = asyncio.Lock()
 
     @override
     def __repr__(self) -> str:

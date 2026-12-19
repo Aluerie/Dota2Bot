@@ -193,7 +193,7 @@ async def friend(
                 for player in live.players.values()
             ],
             started_at=live.started_at,
-            average_mmr=None,  # only the lobby lookup by Rich Presence's game id knew it
+            average_mmr=live.average_mmr,
             state=live.state,
         )
         if live is not None

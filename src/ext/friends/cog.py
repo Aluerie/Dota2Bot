@@ -34,6 +34,9 @@ log = prefixed_logger("👥")
 
 FRIEND_LIST_RETRY_DELAY = 30  # seconds before another attempt to get the bot's friend list
 MATCH_CHECK_INTERVAL = 30  # seconds between asking the Game Coordinator about each friend's match
+# Lobby lookups per match for the average MMR. The lobby shows up in the broadcast list a bit after the match starts,
+# and some matches never have an average MMR, so the bot stops trying after these.
+AVERAGE_MMR_LOOKUPS = 10
 MAX_FAILED_LOOKUPS = 17  # pending matches that failed this many outcome lookups are ignored
 # Seconds between outcome lookups of a pending match: doubles after every failed lookup, up to the max.
 # With 17 lookups that's about an hour, long enough for a match a friend has left early to end.
@@ -43,6 +46,14 @@ MATCH_HISTORY_MAX_AGE = dt.timedelta(hours=48)
 LIVE_MATCH_MAX_AGE = dt.timedelta(hours=8)
 MATCHES_KEPT_PER_FRIEND = 20
 PENDING_INVITE_TTL = dt.timedelta(minutes=10)
+
+
+def match_signal(friend: Friend) -> tuple[bool, int | None, str | None]:
+    """What of the friend's Steam presence hints at a match: being in Dota, the lobby, the spectated server.
+
+    It changes when they start or leave a match, but not with their hero level, the draft stage, etc.
+    """
+    return friend.is_playing_dota(), friend.rich_presence.lobby_id, friend.rich_presence.raw.get("watching_server")
 
 
 def deleted_count(status: str) -> int:
@@ -62,6 +73,8 @@ class FriendsCog(commands.Cog[Dota2Bot]):
     * The friends have to add the bot into their friend list: the Game Coordinator doesn't answer for strangers.
     * It works while they appear offline, so, unlike with Rich Presence, they don't have to be green-online in Dota.
     * Asking for the game without the spectator delay needs Dota Plus, so the bot doesn't.
+    * Rich Presence of friends who appear online is a bonus: a change in it makes the bot check them at once,
+      and their lobby gives the average MMR of the match, which nothing else does.
     """
 
     def __init__(self) -> None:
@@ -74,6 +87,8 @@ class FriendsCog(commands.Cog[Dota2Bot]):
         self._unstorable_history: dict[tuple[int, int], dt.datetime] = {}
         # friends whose match history the Game Coordinator doesn't answer for, so it's reported once, not every hour
         self._silent_history: set[int] = set()
+        # checks asked for by Rich Presence, kept so the tasks don't get garbage collected while running
+        self._triggered_checks: set[asyncio.Task[None]] = set()
 
         self.fill_friends.start()
         self.check_matches.start()
@@ -132,7 +147,10 @@ class FriendsCog(commands.Cog[Dota2Bot]):
 
     @commands.Cog.listener()
     async def on_user_update(self, _: dota2.User, after: dota2.User) -> None:
-        """Keep the friend's Steam user and Rich Presence up to date, for their status and party.
+        """Keep the friend's Steam user and Rich Presence up to date, and check their match if it looks different.
+
+        The Game Coordinator still decides which match they are in, Rich Presence only makes the bot ask sooner
+        than the next regular check. Friends who appear offline have no Rich Presence, they wait for that check.
 
         Parameters
         ----------
@@ -143,9 +161,23 @@ class FriendsCog(commands.Cog[Dota2Bot]):
         """
         # Other users, such as party members and lobby players, also trigger this event.
         friend = self.bot.friends_index.get(after.id)
-        if friend is not None:
-            friend.steam = after
-            friend.rich_presence = RichPresence.from_steam(after.rich_presence)
+        if friend is None:
+            return
+        before = match_signal(friend)
+        friend.steam = after
+        friend.rich_presence = RichPresence.from_steam(after.rich_presence)
+        if match_signal(friend) != before and self.bot.friend_index_ready.is_set():
+            task = asyncio.create_task(self._triggered_check(friend))
+            self._triggered_checks.add(task)
+            task.add_done_callback(self._triggered_checks.discard)
+
+    async def _triggered_check(self, friend: Friend) -> None:
+        if not self.bot.is_gc_ready():
+            return  # the regular check catches up once it's back
+        try:
+            await self.check_match(friend)
+        except Exception:
+            log.exception("Failed to check the match of {!r} after their Rich Presence changed", friend)
 
     # --- live matches ---
 
@@ -173,6 +205,10 @@ class FriendsCog(commands.Cog[Dota2Bot]):
         friend
             The friend to check.
         """
+        async with friend.check_lock:
+            await self._check_match(friend)
+
+    async def _check_match(self, friend: Friend) -> None:
         if friend.is_visibly_outside_dota():
             server_steam_id = 0
         else:
@@ -206,6 +242,32 @@ class FriendsCog(commands.Cog[Dota2Bot]):
             await self.bot.pool.execute(queries.UPDATE_ACCOUNT_LAST_SEEN, clock.utcnow(), friend.steam.id)
         if live.state == MatchState.Pending:
             await self._resume_match(live, friend)
+        await self._look_up_average_mmr(friend, live)
+
+    async def _look_up_average_mmr(self, friend: Friend, live: LiveMatch) -> None:
+        """Get the average MMR of the match from its lobby, which the friend's Rich Presence names.
+
+        Parameters
+        ----------
+        friend
+            A friend in the match, who appears online while playing it.
+        live
+            The match.
+        """
+        lobby_id = friend.rich_presence.lobby_id
+        if lobby_id is None or live.average_mmr is not None or live.average_mmr_lookups >= AVERAGE_MMR_LOOKUPS:
+            return
+        live.average_mmr_lookups += 1
+        try:
+            lobby = await self.bot.live_match(lobby_id)
+        except dota2.MatchNotFound, TimeoutError:
+            return  # e.g. not in the broadcast list yet, the next check tries again
+        if lobby.server_steam_id != live.server_steam_id:
+            return  # Rich Presence can lag behind the Game Coordinator, e.g. it still names the previous match
+        if lobby.average_mmr:
+            live.average_mmr = lobby.average_mmr
+        else:
+            live.average_mmr_lookups = AVERAGE_MMR_LOOKUPS  # the lobby is there, it just has no average MMR
 
     async def _attach(self, friend: Friend, live: LiveMatch) -> None:
         if friend.live_match is not live:

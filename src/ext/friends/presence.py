@@ -2,8 +2,9 @@
 # Licensed under MPL-2.0, see the LICENSE file for details.
 """Rich Presence.
 
-Parses Steam Rich Presence of Dota 2 for what the bot shows of it: the status text and the party.
-The bot finds the friends' matches through the Game Coordinator instead, which also works when they appear offline.
+Parses Steam Rich Presence of Dota 2 for what the bot gets out of it: the status text, the party and the lobby.
+The bot finds the friends' matches through the Game Coordinator, which also works when they appear offline.
+Rich Presence only tells it when to look sooner, and the lobby gives the average MMR of the match.
 """
 
 from __future__ import annotations
@@ -170,3 +171,12 @@ class RichPresence:
         # Valve slices a big party string into `party2`
         text = self.raw.get("party", "") + self.raw.get("party2", "")
         return [steam.ID(int(m)).id for m in PARTY_MEMBER_RE.findall(text)]
+
+    @property
+    def lobby_id(self) -> int | None:
+        """Lobby id of the match the player is playing, ``None`` when there is none.
+
+        It flickers to ``"0"`` for a few seconds when the player quits the match.
+        """
+        value = self.raw.get("WatchableGameID", "")
+        return int(value) if value.isdecimal() and value != "0" else None

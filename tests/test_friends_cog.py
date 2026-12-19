@@ -83,6 +83,7 @@ def make_cog(pool: FakePool, *, spectate: Callable[..., Any] | None = None) -> F
     cog.matches = {}
     cog._next_lookup = {}
     cog._unstorable_history = {}
+    cog._triggered_checks = set()
     return cog
 
 
@@ -103,6 +104,7 @@ def make_friend(
     )
     friend.rich_presence = RichPresence.from_steam(None)
     friend.live_match = None
+    friend.check_lock = asyncio.Lock()
     if cog is not None:
         cog.bot.friends_index[friend_id] = friend
     return friend
@@ -464,15 +466,147 @@ class TestLoopsSurviveDatabaseErrors:
 
 
 class TestUserUpdates:
+    @staticmethod
+    def user(rich_presence: dict[str, str] | None, *, in_dota: bool = True) -> Any:
+        return SimpleNamespace(
+            id=1,
+            name="friend",
+            state=steam.PersonaState.Online,
+            app=SimpleNamespace(id=570) if in_dota else None,
+            rich_presence=rich_presence,
+        )
+
+    @staticmethod
+    def update(cog: FriendsCog, friend: Friend, after: Any) -> None:
+        """Handle the update, together with the match check it may ask for."""
+
+        async def main() -> None:
+            await cog.on_user_update(friend.steam, after)
+            await asyncio.gather(*cog._triggered_checks)
+
+        asyncio.run(main())
+
     def test_friend_gets_the_new_user_and_rich_presence(self) -> None:
         cog = make_cog(FakePool())
         friend = make_friend(cog)
-        after: Any = SimpleNamespace(id=1, rich_presence={"status": "#DOTA_RP_INIT"})
+        after = self.user({"status": "#DOTA_RP_INIT"})
 
-        asyncio.run(cog.on_user_update(friend.steam, after))
+        self.update(cog, friend, after)
 
         assert friend.steam is after
         assert friend.rich_presence.status == Status.MainMenu
+
+    def test_starting_a_match_makes_the_bot_check_at_once(self) -> None:
+        cog = make_cog(FakePool())
+        friend = make_friend(cog, state=steam.PersonaState.Online, in_dota=True)
+
+        self.update(cog, friend, self.user({"status": "#DOTA_RP_HERO_SELECTION", "WatchableGameID": "123"}))
+
+        assert friend.live_match is not None
+        assert friend.live_match.server_steam_id == SERVER
+
+    def test_leaving_dota_makes_the_bot_check_at_once(self) -> None:
+        cog = make_cog(FakePool(), spectate=answer(0))
+        friend = make_friend(cog, state=steam.PersonaState.Online, in_dota=True)
+        match = make_match(cog)
+        join(friend, match)
+
+        self.update(cog, friend, self.user(None, in_dota=False))
+
+        assert friend.live_match is None
+        assert match.state == MatchState.Pending
+
+    def test_hero_level_changes_do_not_make_the_bot_check(self) -> None:
+        asked: list[int] = []
+
+        async def spectate_friend_game(friend_id: int) -> Any:
+            asked.append(friend_id)
+            return SimpleNamespace(watch_live_result=WatchResult.Success, server_steamid=SERVER)
+
+        cog = make_cog(FakePool(), spectate=spectate_friend_game)
+        friend = make_friend(cog, state=steam.PersonaState.Online, in_dota=True)
+        friend.rich_presence = RichPresence.from_steam({"status": "#DOTA_RP_PLAYING_AS", "WatchableGameID": "123"})
+
+        self.update(cog, friend, self.user({"status": "#DOTA_RP_PLAYING_AS", "WatchableGameID": "123", "param1": "7"}))
+
+        assert asked == []
+
+    def test_no_check_without_the_game_coordinator(self) -> None:
+        cog = make_cog(FakePool())
+        cog.bot.is_gc_ready = lambda: False  # ty: ignore[invalid-assignment]
+        friend = make_friend(cog, state=steam.PersonaState.Online, in_dota=True)
+
+        self.update(cog, friend, self.user({"status": "#DOTA_RP_HERO_SELECTION", "WatchableGameID": "123"}))
+
+        assert friend.live_match is None
+
+
+class TestAverageMmr:
+    """The average MMR comes from the lobby that a playing friend's Rich Presence names."""
+
+    @staticmethod
+    def prepare(lobby: Any) -> tuple[FriendsCog, Friend, list[int]]:
+        """Make the cog and a friend in lobby 123. The lobby lookups answer with ``lobby``, or raise it."""
+        cog = make_cog(FakePool())
+        looked_up: list[int] = []
+
+        async def live_match(lobby_id: int) -> Any:
+            looked_up.append(lobby_id)
+            if isinstance(lobby, Exception):
+                raise lobby
+            return lobby
+
+        cog.bot.live_match = live_match  # ty: ignore[invalid-assignment]
+        friend = make_friend(cog, state=steam.PersonaState.Online, in_dota=True)
+        friend.rich_presence = RichPresence.from_steam({"status": "#DOTA_RP_PLAYING_AS", "WatchableGameID": "123"})
+        return cog, friend, looked_up
+
+    def test_found(self) -> None:
+        cog, friend, looked_up = self.prepare(SimpleNamespace(server_steam_id=SERVER, average_mmr=4200))
+
+        asyncio.run(cog.check_match(friend))
+        asyncio.run(cog.check_match(friend))
+
+        assert friend.live_match is not None
+        assert friend.live_match.average_mmr == 4200
+        assert looked_up == [123]
+
+    def test_lobby_of_another_match_is_ignored(self) -> None:
+        cog, friend, _ = self.prepare(SimpleNamespace(server_steam_id=OTHER_SERVER, average_mmr=4200))
+
+        asyncio.run(cog.check_match(friend))
+
+        assert friend.live_match is not None
+        assert friend.live_match.average_mmr is None
+
+    def test_lobby_without_average_mmr_is_not_looked_up_again(self) -> None:
+        cog, friend, looked_up = self.prepare(SimpleNamespace(server_steam_id=SERVER, average_mmr=0))
+
+        asyncio.run(cog.check_match(friend))
+        asyncio.run(cog.check_match(friend))
+
+        assert friend.live_match is not None
+        assert friend.live_match.average_mmr is None
+        assert looked_up == [123]
+
+    def test_lookups_stop_at_some_point(self) -> None:
+        cog, friend, looked_up = self.prepare(dota2.MatchNotFound(None, lobby_id=123))
+
+        for _ in range(15):
+            asyncio.run(cog.check_match(friend))
+
+        assert len(looked_up) == 10
+
+    def test_friend_who_appears_offline_has_no_lobby(self) -> None:
+        cog, friend, looked_up = self.prepare(SimpleNamespace(server_steam_id=SERVER, average_mmr=4200))
+        friend.steam.state = steam.PersonaState.Offline
+        friend.steam.app = None
+        friend.rich_presence = RichPresence.from_steam(None)
+
+        asyncio.run(cog.check_match(friend))
+
+        assert friend.live_match is not None
+        assert looked_up == []
 
     def test_other_users_are_ignored(self) -> None:
         cog = make_cog(FakePool())

@@ -96,6 +96,10 @@ class LiveMatch:
     recorded
         Whether the match goes into the database, decided once its data is complete.
         Only recorded matches wait for their outcome after the friends leave.
+    average_mmr
+        Average MMR of the match, if known. Only the lobby lookup knows it, which needs a friend's Rich Presence.
+    average_mmr_lookups
+        How many lobby lookups for the average MMR were made, they stop at some point.
     """
 
     def __init__(self, bot: Dota2Bot, server_steam_id: int) -> None:
@@ -112,6 +116,8 @@ class LiveMatch:
         self.friends: set[Friend] = set()
         self.state: MatchState = MatchState.Starting
         self.recorded: bool = False
+        self.average_mmr: int | None = None
+        self.average_mmr_lookups: int = 0
         self._task: asyncio.Task[None] | None = None
 
     @override

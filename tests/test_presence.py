@@ -33,5 +33,12 @@ class TestRichPresence:
         }
         assert RichPresence.from_steam(raw).party_ids == [123456, 654321]
 
+    def test_lobby_id(self) -> None:
+        assert RichPresence.from_steam({"WatchableGameID": "30157856343565042"}).lobby_id == 30157856343565042
+
+    def test_no_lobby_id(self) -> None:
+        for raw in (None, {"status": "#DOTA_RP_INIT"}, {"WatchableGameID": "0"}, {"WatchableGameID": "garbage"}):
+            assert RichPresence.from_steam(raw).lobby_id is None
+
     def test_no_party(self) -> None:
         assert RichPresence.from_steam({"status": "#DOTA_RP_INIT"}).party_ids == []

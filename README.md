@@ -21,7 +21,9 @@ for a Twitch bot.
   Matches played by friends are saved into the database together with all their players,
   and the outcome is looked up after the friends leave the match.
   A friend who comes back into the match (e.g. after a disconnect) makes it live again.
-* Rich Presence is only read for the status text and the party, which Steam doesn't show while friends appear offline.
+* Rich Presence of friends who appear online is a bonus. When it shows them entering or leaving a match,
+  the bot checks them at once instead of waiting for the next round. Their lobby gives the match's average MMR,
+  and Rich Presence also gives the status text and the party. Steam shows none of it while friends appear offline.
 * An hourly sync with the friends' match history fills what the bot has missed and adds the `abandon` flag.
 
 ## 🗂️ Layout
