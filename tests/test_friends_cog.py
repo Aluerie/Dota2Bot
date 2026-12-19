@@ -318,6 +318,26 @@ class TestCheckMatchesLoop:
         assert "Failed to check the match of" in caplog.text
         assert second.live_match is not None
 
+    def test_a_silent_friend_does_not_hold_up_the_others(self) -> None:
+        checked: list[int] = []
+
+        async def spectate_friend_game(friend_id: int) -> Any:
+            if friend_id == 1:
+                # the Game Coordinator ignores this friend, the others are checked meanwhile
+                await asyncio.sleep(0.05)
+                checked.append(friend_id)
+                raise TimeoutError
+            checked.append(friend_id)
+            return SimpleNamespace(watch_live_result=WatchResult.Success, server_steamid=SERVER)
+
+        cog = make_cog(FakePool(), spectate=spectate_friend_game)
+        make_friend(cog, 1)
+        make_friend(cog, 2)
+
+        asyncio.run(cog.check_matches.coro(cog))
+
+        assert checked == [2, 1]
+
     def test_waits_for_the_game_coordinator(self) -> None:
         cog = make_cog(FakePool())
         cog.bot.is_gc_ready = lambda: False  # ty: ignore[invalid-assignment]

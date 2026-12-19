@@ -34,6 +34,7 @@ log = prefixed_logger("👥")
 
 FRIEND_LIST_RETRY_DELAY = 30  # seconds before another attempt to get the bot's friend list
 MATCH_CHECK_INTERVAL = 30  # seconds between asking the Game Coordinator about each friend's match
+CONCURRENT_MATCH_CHECKS = 10  # friends whose match is checked at the same time
 # Lobby lookups per match for the average MMR. The lobby shows up in the broadcast list a bit after the match starts,
 # and some matches never have an average MMR, so the bot stops trying after these.
 AVERAGE_MMR_LOOKUPS = 10
@@ -186,15 +187,23 @@ class FriendsCog(commands.Cog[Dota2Bot]):
     async def check_matches(self) -> None:
         """Find out which match each friend is in, if any.
 
+        The friends are checked concurrently: the Game Coordinator takes ``TIMEOUT_DEFAULT`` seconds to give up on
+        a friend it ignores, which would hold up everyone after them. At most ``CONCURRENT_MATCH_CHECKS`` at a time,
+        to not flood it as the friend list grows.
         An exception would stop the loop for good, so one friend's failure only skips that friend this time.
         """
         if not self.bot.is_gc_ready():
             return  # the requests would only time out
-        for friend in list(self.bot.friends_index.values()):
-            try:
-                await self.check_match(friend)
-            except Exception:
-                log.exception("Failed to check the match of {!r}", friend)
+        limit = asyncio.Semaphore(CONCURRENT_MATCH_CHECKS)
+
+        async def check(friend: Friend) -> None:
+            async with limit:
+                try:
+                    await self.check_match(friend)
+                except Exception:
+                    log.exception("Failed to check the match of {!r}", friend)
+
+        await asyncio.gather(*(check(friend) for friend in list(self.bot.friends_index.values())))
 
     async def check_match(self, friend: Friend) -> None:
         """Ask the Game Coordinator which game server the friend is on, and attach them to the match there.
