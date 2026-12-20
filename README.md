@@ -57,7 +57,7 @@ The API doesn't log every request, but it does log the ones rejected for a wrong
 
 ## 📦 Setup
 
-Requires Python 3.14 and [uv](https://docs.astral.sh/uv/).
+Requires Python 3.15 and [uv](https://docs.astral.sh/uv/).
 
 ```sh
 git clone <repo url>
