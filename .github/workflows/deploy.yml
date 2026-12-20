@@ -95,21 +95,17 @@ jobs:
   deploy:
     needs: build
     runs-on: ubuntu-latest
-    permissions:
-      packages: read # the token the VPS logs in to ghcr.io with, in case the package is private
     steps:
       - name: Pulling the image and recreating the container
         uses: appleboy/ssh-action@0ff4204d59e8e51228ff73bce53f80d53301dee2 # v1.2.5
         env:
           TAGGED: ${{ env.IMAGE }}:${{ github.sha }}
-          GHCR_USER: ${{ github.actor }}
-          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
           host: ${{ secrets.HOST }}
           username: ${{ secrets.USERNAME }}
           port: ${{ secrets.PORT }}
           key: ${{ secrets.SSH_PRIVATE_KEY }}
-          envs: IMAGE,TAGGED,GHCR_USER,GHCR_TOKEN
+          envs: IMAGE,TAGGED
           # `--wait` up to 7 min (the healthcheck's start period)
           command_timeout: 15m
           script: |
@@ -117,10 +113,8 @@ jobs:
             cd ./Dota2Bot
             # compose.yml, and .git for the bot's commit messages (it's mounted into the container)
             git pull --ff-only
-            # this run's token expires when the job ends; logged out right after the pull anyway
-            echo "$GHCR_TOKEN" | docker login ghcr.io -u "$GHCR_USER" --password-stdin
+            # the package is public (like the repository), so no `docker login`
             docker pull "$TAGGED"
-            docker logout ghcr.io
             # `latest` on the VPS is the deployed image (compose.yml uses it), whatever ghcr.io's `latest` is by now
             docker tag "$TAGGED" "$IMAGE"
             # recreates the container only when the image or compose.yml changed, then waits until it's healthy:
