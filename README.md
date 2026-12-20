@@ -80,7 +80,9 @@ make update   # upgrade the dependencies
 
 ## 🚀 Deployment
 
-On the VPS the bot runs in Docker, set up by `compose.yml` (built from the `Dockerfile` on the VPS itself).
-Pushes to `main` run `.github/workflows/deploy.yml`, which pulls the code on the server, rebuilds the image
+On the VPS the bot runs in Docker, set up by `compose.yml`.
+Pushes to `main` run `.github/workflows/deploy.yml`: after the checks, GitHub Actions builds the image on an ARM runner
+and pushes it to ghcr.io (`ghcr.io/aluerie/dota2bot`, tagged with the commit), then the VPS pulls it
 and recreates the `dota2bot` container, waiting until its healthcheck passes.
+To roll back, run an earlier commit's image (see the comment at the top of `compose.yml`).
 In dev, `make docker` runs the same image against the dev database (see `compose.dev.yml`).
