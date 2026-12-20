@@ -237,7 +237,7 @@ class LiveMatch:
                 await asyncio.sleep(POLL_INTERVAL)
             try:
                 await self._apply(await self.fetch_snapshot())
-            except Exception as error:  # ruff: ignore[blind-except] # logged, ruff doesn't recognize loguru's `opt`
+            except Exception as error:  # ruff: ignore[catch-exception-or-base-exception] # logged, ruff doesn't recognize loguru's `opt`
                 self.last_error = f"{type(error).__name__}: {error}"
                 log.opt(exception=True).debug("{!r}: attempt {}/{} failed", self, attempt + 1, POLL_ATTEMPTS)
                 continue

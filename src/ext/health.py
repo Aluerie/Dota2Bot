@@ -119,7 +119,7 @@ class HealthCog(commands.Cog[Dota2Bot]):
             return
         try:
             await self.bot.pool.fetchval("SELECT 1")
-        except Exception as exc:  # ruff: ignore[blind-except] any database failure just means "not healthy"
+        except Exception as exc:  # ruff: ignore[catch-exception-or-base-exception] any database failure just means "not healthy"
             log.warning("Healthcheck: skipping the ping, the database doesn't answer: {!r}", exc)
             return
         async with self.bot.session.get(env.HEALTHCHECK_URL, timeout=aiohttp.ClientTimeout(total=10)) as response:

@@ -223,7 +223,7 @@ class TestPoll:
                 raise snapshot
             return snapshot
 
-        match.fetch_snapshot = fetch_snapshot  # ty: ignore[invalid-assignment]
+        match.fetch_snapshot = fetch_snapshot
         asyncio.run(match._poll())
 
         assert seen == [
@@ -245,7 +245,7 @@ class TestPoll:
         async def fetch_snapshot() -> MatchSnapshot:
             return make_snapshot([(10, dota2.Hero.Axe)], game_state=GameState.Init)
 
-        match.fetch_snapshot = fetch_snapshot  # ty: ignore[invalid-assignment]
+        match.fetch_snapshot = fetch_snapshot
         asyncio.run(match._poll())
 
         assert match.state == MatchState.Live
@@ -258,7 +258,7 @@ class TestPoll:
         async def fetch_snapshot() -> MatchSnapshot:
             return make_snapshot([(10, dota2.Hero.NONE)])
 
-        match.fetch_snapshot = fetch_snapshot  # ty: ignore[invalid-assignment]
+        match.fetch_snapshot = fetch_snapshot
         asyncio.run(match._poll())
 
         assert match.state == MatchState.GaveUp

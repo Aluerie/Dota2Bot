@@ -105,7 +105,7 @@ class DirectMessageCommandsCog(commands.Cog[Dota2Bot]):
             names.setdefault(friend.steam.name, []).append(friend.steam.id)
         try:
             rows = await self.bot.pool.fetch(SELECT_TWITCH_NAMES)
-        except Exception:  # ruff: ignore[blind-except] # e.g. a database without IreBot's schema: Steam names still work
+        except Exception:  # ruff: ignore[catch-exception-or-base-exception] # e.g. a database without IreBot's schema: Steam names still work
             log.opt(exception=True).warning("Failed to read the streamers' Twitch names")
             rows = []
         for row in rows:
@@ -207,7 +207,7 @@ class DirectMessageCommandsCog(commands.Cog[Dota2Bot]):
         stats_section = report.section(f"Steam Web API \N{EM DASH} GetRealtimeStats({server_steam_id})")
         try:
             stats = await self.bot.steam_web.get_real_time_stats(server_steam_id)
-        except Exception as exc:  # ruff: ignore[blind-except] # a debug command: show whatever went wrong
+        except Exception as exc:  # ruff: ignore[catch-exception-or-base-exception] # a debug command: show whatever went wrong
             stats_section.append(f"failed: {exc!r}")
             return
         stats_section += [

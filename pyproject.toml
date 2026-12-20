@@ -33,7 +33,7 @@ all = "error"
 dynamic-function-decorator-return = "ignore"
 possibly-missing-import = "ignore"
 unsound-assignment = "ignore"
-unsound-return-statement = "ignore"
+unsound-return = "ignore"
 unsound-yield = "ignore"
 
 
@@ -53,26 +53,26 @@ ignore = [
     "indentation-with-invalid-multiple",
     "indentation-with-invalid-multiple-comment",
     "over-indented",
-    "incorrect-blank-line-before-class",
+    "incorrect-blank-line-before-class-docstring",
     "docstring-tab-indentation",
-    "triple-single-quotes",
+    "unconventional-docstring-quotes",
     "bad-quotes-inline-string",
     "bad-quotes-multiline-string",
     "bad-quotes-docstring",
     "avoidable-escaped-quote",
     "unnecessary-escaped-quote",
     "missing-trailing-comma",
-    "prohibited-trailing-comma",
+    "unnecessary-trailing-comma",
     "multi-line-implicit-string-concatenation",
     # Docstring related
     "D",
     "DOC",
     # Complexity memes
     "complex-structure",
-    "too-many-arguments",
+    "too-many-parameters",
     "too-many-branches",
     "too-many-locals",
-    "too-many-positional-arguments",
+    "too-many-positional-parameters",
     "too-many-public-methods",
     "too-many-return-statements",
     "too-many-statements",
@@ -88,13 +88,13 @@ ignore = [
     "commented-out-code",
     "implicit-namespace-package",
     "magic-value-comparison",
-    "no-self-use",
+    "unused-self",
     "non-empty-init-module",
-    "undefined-local-with-import-star",
-    "undefined-local-with-import-star-usage",
+    "star-import",
+    "possibly-undefined-name-with-star-import",
     # Loguru formats messages with `{}`, these rules expect the `%` style of the standard `logging`
-    "logging-too-few-args",
-    "logging-too-many-args",
+    "logging-too-few-arguments",
+    "logging-too-many-arguments",
 ]
 unfixable = []
 # `logger.exception` of loguru counts as handling the exception, e.g. for `blind-except`
@@ -108,16 +108,16 @@ flake8-quotes.inline-quotes = "double"
     "D",
     "missing-copyright-notice",
     "print",
-    "unused-method-argument",
-    "unused-noqa",
+    "unused-method-parameter",
+    "unused-suppression-comment",
 ]
 "src/ext/*.py" = [
-    "undocumented-param", # I don't want to document all the `ctx: IreContext`
+    "undocumented-parameter", # I don't want to document all the `ctx: IreContext`
 ]
 "tests/*.py" = [
     "hardcoded-password-string", # fake secrets
     "private-member-access",     # tests poke at internals on purpose
-    "unused-method-argument",    # test doubles mirror the signatures they replace
+    "unused-method-parameter",    # test doubles mirror the signatures they replace
     "unused-async",              # test doubles of async functions have to be async
 ]
 

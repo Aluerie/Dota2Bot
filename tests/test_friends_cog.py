@@ -368,7 +368,7 @@ class TestCheckMatchesLoop:
 
     def test_waits_for_the_game_coordinator(self) -> None:
         cog = make_cog(FakePool())
-        cog.bot.is_gc_ready = lambda: False  # ty: ignore[invalid-assignment]
+        cog.bot.is_gc_ready = lambda: False
         friend = make_friend(cog)
 
         asyncio.run(cog.check_matches.coro(cog))
@@ -653,7 +653,7 @@ class TestUserUpdates:
 
     def test_no_check_without_the_game_coordinator(self) -> None:
         cog = make_cog(FakePool())
-        cog.bot.is_gc_ready = lambda: False  # ty: ignore[invalid-assignment]
+        cog.bot.is_gc_ready = lambda: False
         friend = make_friend(cog, state=steam.PersonaState.Online, in_dota=True)
 
         self.update(cog, friend, self.user({"status": "#DOTA_RP_HERO_SELECTION", "WatchableGameID": "123"}))
@@ -676,7 +676,7 @@ class TestAverageMmr:
                 raise lobby
             return lobby
 
-        cog.bot.live_match = live_match  # ty: ignore[invalid-assignment]
+        cog.bot.live_match = live_match
         friend = make_friend(cog, state=steam.PersonaState.Online, in_dota=True)
         friend.rich_presence = RichPresence.from_steam({"status": "#DOTA_RP_PLAYING_AS", "WatchableGameID": "123"})
         return cog, friend, looked_up
@@ -737,7 +737,7 @@ class TestAverageMmr:
 def test_outcomes_are_not_looked_up_without_the_game_coordinator() -> None:
     pool = FakePool()
     cog = make_cog(pool)
-    cog.bot.is_gc_ready = lambda: False  # ty: ignore[invalid-assignment]
+    cog.bot.is_gc_ready = lambda: False
     fetched: list[Any] = []
     pool.fetch = lambda *args: fetched.append(args)  # ty: ignore[invalid-assignment]
 

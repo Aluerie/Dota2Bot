@@ -22,7 +22,7 @@ class SteampyStrEnum(SteampyEnum, str):
     if TYPE_CHECKING:
 
         @override
-        def __new__(cls, value: str) -> Self: ...  # ty: ignore[invalid-method-override]
+        def __new__(cls, value: str) -> Self: ...  # ty: ignore[incompatible-method-override]
 
         @override
         @classmethod

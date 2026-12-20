@@ -52,13 +52,13 @@ class GCNotReadyBot:
 def client() -> TestClient:
     app = FastAPI()
     app.include_router(router)
-    app.bot = GCNotReadyBot()  # ty: ignore[unresolved-attribute]
+    app.bot = GCNotReadyBot()  # ty: ignore[missing-attribute]
     return TestClient(app)
 
 
 def answer_with(client: TestClient, rows: list[dict[str, Any]]) -> FakePool:
     pool = FakePool(rows)
-    client.app.bot.pool = pool  # ty: ignore[unresolved-attribute]
+    client.app.bot.pool = pool  # ty: ignore[missing-attribute]
     return pool
 
 
