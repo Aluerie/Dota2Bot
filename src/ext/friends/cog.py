@@ -303,7 +303,8 @@ class FriendsCog(commands.Cog[Dota2Bot]):
             lobby = await self.bot.live_match(lobby_id)
         except dota2.MatchNotFound:
             return None, f"unknown, lobby {lobby_id} from Rich Presence isn't in the broadcast list"
-        except TimeoutError:
+        except TimeoutError, ConnectionClosed:
+            # `ConnectionClosed`: Steam dropped the connection while waiting, e.g. on the bot's shutdown
             return None, f"unknown, no answer about lobby {lobby_id} from Rich Presence"
         if not lobby.server_steam_id:
             return None, f"unknown, lobby {lobby_id} from Rich Presence has no game server"
@@ -325,8 +326,8 @@ class FriendsCog(commands.Cog[Dota2Bot]):
         live.average_mmr_lookups += 1
         try:
             lobby = await self.bot.live_match(lobby_id)
-        except dota2.MatchNotFound, TimeoutError:
-            return  # e.g. not in the broadcast list yet, the next check tries again
+        except dota2.MatchNotFound, TimeoutError, ConnectionClosed:
+            return  # e.g. not in the broadcast list yet, or the bot is shutting down; the next check tries again
         if lobby.server_steam_id != live.server_steam_id:
             return  # Rich Presence can lag behind the Game Coordinator, e.g. it still names the previous match
         if lobby.average_mmr:
